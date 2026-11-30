@@ -42,6 +42,6 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: err.message || 'Error interno del servidor.' });
 });
 
-app.listen(PORT, () => {
-  console.log(`Coworking API escuchando en http://localhost:${PORT}`);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Coworking API escuchando en http://0.0.0.0:${PORT}`);
 });

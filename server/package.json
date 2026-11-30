@@ -9,8 +9,10 @@
   },
   "dependencies": {
     "cors": "^2.8.5",
-    "coworking-platform": "file:..",
     "express": "^4.21.2",
-    "multer": "^2.5.0"
+    "multer": "^2.0.0"
+  },
+  "optionalDependencies": {
+    "better-sqlite3": "^11.7.0"
   }
 }

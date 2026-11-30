@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -9,7 +8,17 @@ const dataDir = path.resolve(__dirname, '../data');
 fs.mkdirSync(dataDir, { recursive: true });
 
 const dbPath = path.join(dataDir, 'coworking.db');
-export const db = new DatabaseSync(dbPath);
+
+let DatabaseDriver;
+try {
+  const sqliteMod = await import('node:sqlite');
+  DatabaseDriver = sqliteMod.DatabaseSync;
+} catch {
+  const betterSqliteMod = await import('better-sqlite3');
+  DatabaseDriver = betterSqliteMod.default;
+}
+
+export const db = new DatabaseDriver(dbPath);
 
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
