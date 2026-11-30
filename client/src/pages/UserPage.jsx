@@ -73,6 +73,7 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
   const [quickStart, setQuickStart] = useState('09:00');
   const [quickDuration, setQuickDuration] = useState(60);
   const [quickUnits, setQuickUnits] = useState(1);
+  const [quickUnitNumber, setQuickUnitNumber] = useState(1);
   const [quickGuests, setQuickGuests] = useState(1);
   const [quickNotes, setQuickNotes] = useState('');
   const [dayData, setDayData] = useState(null);
@@ -137,15 +138,29 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
     setQuickGuests(Math.min(quickSpace.capacity || 1, 1));
   }, [quickSpace]);
 
-  // Cargar disponibilidad horaria en vivo para Reserva Rápida
+  // Cargar disponibilidad horaria y de unidades en vivo para Reserva Rápida
   const loadQuickAvailability = useCallback(() => {
     if (!quickSpace || !token) return;
     api
-      .getAvailability(quickSpace.id, quickDate)
+      .getAvailability(quickSpace.id, quickDate, {
+        booking_type: quickMode,
+        duration_units: quickUnits,
+        start_time: quickStart,
+        duration_minutes: quickDuration
+      })
       .then((res) => {
         setDayData(res);
         const allowed = res.rules?.allowedDurationsMinutes || [60];
         setQuickDuration((prev) => (allowed.includes(prev) ? prev : allowed[0] || 60));
+
+        const unitsList = res.units || [];
+        setQuickUnitNumber((prevUnit) => {
+          const okUnit = unitsList.find((u) => u.unitNumber === prevUnit && u.available);
+          if (okUnit) return prevUnit;
+          const firstFreeUnit = unitsList.find((u) => u.available);
+          return firstFreeUnit ? firstFreeUnit.unitNumber : prevUnit;
+        });
+
         setQuickStart((prev) => {
           const ok = (res.slots || []).find((s) => s.start === prev && s.available);
           if (ok) return prev;
@@ -154,7 +169,7 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
         });
       })
       .catch(() => setDayData(null));
-  }, [quickSpace, quickDate, token]);
+  }, [quickSpace, quickDate, quickMode, quickUnits, quickStart, quickDuration, token]);
 
   useEffect(() => {
     loadQuickAvailability();
@@ -223,6 +238,7 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
       const endHhmm = fromMinutes(toMinutes(quickStart) + Number(quickDuration));
       await api.createBooking({
         space_id: quickSpace.id,
+        unit_number: quickUnitNumber,
         customer_name: accountData.user.name,
         customer_email: accountData.user.email,
         customer_phone: accountData.user.phone || '',
@@ -573,6 +589,8 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
                         </h3>
 
                         <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+                          Unidad: <strong>#{String(b.unit_number || 1).padStart(2, '0')}</strong>
+                          {' · '}
                           Modalidad: <strong>{b.booking_type === 'hourly' ? 'Por horas' : b.booking_type === 'daily' ? 'Por día' : 'Mensual'}</strong>
                           {b.booking_type === 'hourly' && b.duration_minutes ? ` (${formatDurationLabel(b.duration_minutes)})` : ''}
                           {' · '}
@@ -724,8 +742,43 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
                     </div>
                   </div>
 
-                  {/* Selector de duración y grilla horaria en tiempo real */}
+                  {/* Selector de unidad disponible, duración y grilla horaria en tiempo real */}
                   <div>
+                    {dayData?.units && (
+                      <div style={{ marginBottom: '16px' }}>
+                        <label className="eyebrow" style={{ display: 'block', marginBottom: '8px' }}>
+                          2. Elegí el puesto / unidad disponible ({dayData.availableUnitsCount} de {dayData.totalUnits} libres)
+                        </label>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
+                          {dayData.units.map((u) => {
+                            const isSel = u.unitNumber === quickUnitNumber && u.available;
+                            return (
+                              <button
+                                key={u.unitNumber}
+                                type="button"
+                                disabled={!u.available}
+                                onClick={() => setQuickUnitNumber(u.unitNumber)}
+                                style={{
+                                  textAlign: 'left',
+                                  padding: '8px 10px',
+                                  borderRadius: '4px',
+                                  cursor: u.available ? 'pointer' : 'not-allowed',
+                                  border: isSel ? '2px solid var(--ink)' : `1px solid ${u.available ? '#b7d7c4' : '#e6b8b8'}`,
+                                  backgroundColor: isSel ? 'var(--ink)' : u.available ? 'var(--surface)' : 'var(--danger-soft)',
+                                  color: isSel ? '#fff' : u.available ? 'var(--ink)' : 'var(--danger)'
+                                }}
+                              >
+                                <div className="font-mono" style={{ fontSize: '0.78rem', fontWeight: 600, display: 'flex', justifyContent: 'space-between' }}>
+                                  <span>{u.label}</span>
+                                  <span>{u.available ? (isSel ? '✓ Elegido' : '● Libre') : '✕ Ocupado'}</span>
+                                </div>
+                                <div style={{ fontSize: '0.68rem', opacity: 0.85 }}>{u.statusText}</div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                     {quickMode === 'hourly' ? (
                       <>
                         <label className="eyebrow" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

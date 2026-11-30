@@ -180,6 +180,40 @@ function runMigrations() {
   tryExec(`ALTER TABLE bookings ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60`);
   tryExec(`ALTER TABLE bookings ADD COLUMN duration_units INTEGER NOT NULL DEFAULT 1`);
   tryExec(`ALTER TABLE bookings ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL`);
+  tryExec(`ALTER TABLE bookings ADD COLUMN unit_number INTEGER NOT NULL DEFAULT 1`);
+
+  // Asegurar cupos reales múltiples en escritorios dedicados y oficinas para visualización de unidades en tiempo real
+  tryExec(`UPDATE spaces SET simultaneous_units = 6 WHERE slug = 'estudio-silencioso-roble' AND simultaneous_units <= 1`);
+  tryExec(`UPDATE spaces SET simultaneous_units = 3 WHERE slug = 'oficina-atelier-4' AND simultaneous_units <= 1`);
+  tryExec(`UPDATE spaces SET simultaneous_units = 2 WHERE slug = 'oficina-estudio-6' AND simultaneous_units <= 1`);
+  tryExec(`UPDATE spaces SET simultaneous_units = 2 WHERE slug = 'sala-taller-patio' AND simultaneous_units <= 1`);
+
+  // Habilitar tarifas por hora, día y mes en todos los espacios para que cualquier espacio permita reservar por horas, días o meses
+  tryExec(`UPDATE spaces SET price_hour = 5 WHERE slug = 'mesa-lounge-norte' AND price_hour = 0`);
+  tryExec(`UPDATE spaces SET price_hour = 8, price_day = 28 WHERE slug = 'estudio-silencioso-roble' AND price_hour = 0`);
+  tryExec(`UPDATE spaces SET price_hour = 24 WHERE slug = 'oficina-atelier-4' AND price_hour = 0`);
+  tryExec(`UPDATE spaces SET price_hour = 34 WHERE slug = 'oficina-estudio-6' AND price_hour = 0`);
+  tryExec(`UPDATE spaces SET price_month = 1400 WHERE slug = 'sala-directorio-travertino' AND price_month = 0`);
+  tryExec(`UPDATE spaces SET price_month = 850 WHERE slug = 'sala-taller-patio' AND price_month = 0`);
+
+  tryExec(`UPDATE bookings SET end_date = date(booking_date, '+30 days') WHERE booking_type = 'monthly' AND (end_date = '' OR end_date = booking_date)`);
+
+  try {
+    const dedicatedHasBooking = db.prepare('SELECT COUNT(*) as c FROM bookings WHERE space_id = 2').get().c;
+    if (dedicatedHasBooking === 0) {
+      const today = new Date().toISOString().slice(0, 10);
+      const nextMonth = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      db.prepare(`
+        INSERT INTO bookings (
+          reference_code, space_id, unit_number, customer_name, customer_email, customer_phone,
+          company_name, booking_type, booking_date, end_date, start_time, end_time,
+          duration_minutes, duration_units, guests, total_price, status, notes
+        ) VALUES ('CW-1045', 2, 2, 'Martín Etcheverry', 'martin@product.uy', '+598 91 440 210', 'Remoto', 'monthly', ?, ?, '08:00', '20:00', 720, 1, 1, 260, 'confirmed', 'Puesto fijo #2')
+      `).run(today, nextMonth);
+    }
+  } catch {
+    // ignore
+  }
 
   // Actualizar nombre de marca por defecto a un nombre genérico si tenía el nombre de ejemplo anterior
   try {

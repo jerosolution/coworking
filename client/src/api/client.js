@@ -102,8 +102,10 @@ export const api = {
   getBootstrap: () => request('/api/public/bootstrap'),
   getSpaceCalendar: (spaceId, month) =>
     request(`/api/public/spaces/${spaceId}/calendar?month=${encodeURIComponent(month)}`),
-  getAvailability: (spaceId, date) =>
-    request(`/api/public/spaces/${spaceId}/availability?date=${encodeURIComponent(date)}`),
+  getAvailability: (spaceId, date, params = {}) => {
+    const qs = new URLSearchParams({ date, ...params });
+    return request(`/api/public/spaces/${spaceId}/availability?${qs.toString()}`);
+  },
   createBooking: (payload) => request('/api/public/bookings', { method: 'POST', body: JSON.stringify(payload) }),
   createInquiry: (payload) => request('/api/public/inquiries', { method: 'POST', body: JSON.stringify(payload) }),
 

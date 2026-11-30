@@ -88,6 +88,7 @@ export default function HomePage({ data, onOpenUser, onOpenAdmin, onRefresh, can
         <SpaceDetailModal
           space={selectedSpace}
           plan={selectedPlan}
+          spaces={spaces}
           initialSelection={initialSelection}
           currencySymbol={currencySymbol}
           onClose={() => {

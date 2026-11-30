@@ -501,15 +501,16 @@ router.post('/bookings', (req, res) => {
   const info = db
     .prepare(
       `INSERT INTO bookings (
-        reference_code, space_id, plan_id, customer_name, customer_email, customer_phone,
+        reference_code, space_id, plan_id, unit_number, customer_name, customer_email, customer_phone,
         company_name, booking_type, booking_date, end_date, start_time, end_time,
         duration_minutes, duration_units, guests, total_price, status, notes, admin_notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       refCode,
       b.space_id ? Number(b.space_id) : null,
       b.plan_id ? Number(b.plan_id) : null,
+      Math.max(1, Number(b.unit_number) || 1),
       b.customer_name.trim(),
       b.customer_email.trim(),
       b.customer_phone || '',

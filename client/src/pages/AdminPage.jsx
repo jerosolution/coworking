@@ -17,8 +17,9 @@ import {
 import { api, formatDurationLabel, getToken, setToken, subscribeRealtime } from '../api/client';
 
 const TABS = [
-  { id: 'bookings', label: 'Reservas y tiempos', icon: CalendarDays },
-  { id: 'spaces', label: 'Espacios y oficinas', icon: Building2 },
+  { id: 'bookings', label: 'Reservas y ocupación', icon: CalendarDays },
+  { id: 'time-rules', label: 'Tiempos y calendario', icon: Clock },
+  { id: 'spaces', label: 'Espacios y cupos', icon: Building2 },
   { id: 'plans', label: 'Planes y tarifas', icon: Layers },
   { id: 'cms', label: 'Contenido e identidad', icon: Settings },
   { id: 'editorial', label: 'Amenidades, citas y FAQ', icon: FileText },
@@ -47,11 +48,11 @@ const EMPTY_SPACE = {
   capacity: 1,
   area_sqm: 14,
   floor_zone: 'Planta 2',
-  price_hour: 0,
-  price_day: 20,
-  price_month: 200,
+  price_hour: 10,
+  price_day: 25,
+  price_month: 220,
   booking_mode: 'hybrid',
-  simultaneous_units: 1,
+  simultaneous_units: 4,
   slot_interval_minutes: 0,
   min_duration_minutes: 0,
   max_duration_minutes: 0,
@@ -86,8 +87,12 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState({ type: '', text: '' });
 
-  // Estados de formularios
+  // Filtro y monitor en tiempo real de unidades en tab Reservas
   const [bookingFilter, setBookingFilter] = useState('all');
+  const [inspectSpaceId, setInspectSpaceId] = useState('');
+  const [inspectDate, setInspectDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [inspectData, setInspectData] = useState(null);
+
   const [rulesDraft, setRulesDraft] = useState({
     openTime: '08:00',
     closeTime: '20:00',
@@ -106,6 +111,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
 
   const [manualBooking, setManualBooking] = useState({
     space_id: '',
+    unit_number: 1,
     customer_name: '',
     customer_email: '',
     customer_phone: '',
@@ -114,6 +120,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
     start_time: '09:00',
     end_time: '11:00',
     duration_minutes: 120,
+    duration_units: 1,
     guests: 1,
     total_price: 0,
     status: 'confirmed',
@@ -162,8 +169,10 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
         setRulesDraft((prev) => ({ ...prev, ...data.settings.bookingRules }));
       }
       if (data.spaces[0]) {
-        setManualBooking((prev) => ({ ...prev, space_id: prev.space_id || String(data.spaces[0].id) }));
-        setBlockForm((prev) => ({ ...prev, space_id: prev.space_id || String(data.spaces[0].id) }));
+        const firstId = String(data.spaces[0].id);
+        setInspectSpaceId((prev) => prev || firstId);
+        setManualBooking((prev) => ({ ...prev, space_id: prev.space_id || firstId }));
+        setBlockForm((prev) => ({ ...prev, space_id: prev.space_id || firstId }));
       }
       const me = await fetch('/api/admin/me', { headers: { Authorization: `Bearer ${getToken()}` } }).then((r) => r.json());
       if (me.admin) {
@@ -192,6 +201,14 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
     });
     return unsub;
   }, [token]);
+
+  useEffect(() => {
+    if (!token || !inspectSpaceId || !inspectDate) return;
+    api
+      .getAvailability(inspectSpaceId, inspectDate)
+      .then((res) => setInspectData(res))
+      .catch(() => setInspectData(null));
+  }, [token, inspectSpaceId, inspectDate, dashboard?.bookings]);
 
   async function handleLogin(e) {
     e.preventDefault();
@@ -271,7 +288,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
             Panel de Administración
           </h1>
           <p style={{ color: 'var(--ink-muted)', fontSize: '0.9rem', margin: '0 0 22px' }}>
-            Ingresá con tu cuenta administradora para configurar tiempos de reserva, calendario en tiempo real, espacios y tarifas.
+            Gestioná todas las reservas en tiempo real, puestos disponibles, tiempos de reserva, espacios y contenidos.
           </p>
 
           {loginError && <div className="alert alert-err">{loginError}</div>}
@@ -293,6 +310,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                 type="password"
                 className="input"
                 required
+                placeholder="Coworking2026!"
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
               />
@@ -300,6 +318,10 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
             <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
               Ingresar al panel
             </button>
+            <div style={{ marginTop: '14px', padding: '10px 12px', backgroundColor: 'var(--bg-soft)', border: '1px solid var(--border)', fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+              <strong>Acceso administrador:</strong><br />
+              Email: <span className="font-mono">admin@coworking.com</span> · Clave: <span className="font-mono">Coworking2026!</span>
+            </div>
           </form>
         </div>
       </div>
@@ -322,7 +344,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
           <div style={{ paddingBottom: '18px', borderBottom: '1px solid var(--border)', marginBottom: '18px' }}>
             <div className="eyebrow">Administración</div>
             <div className="font-serif" style={{ fontSize: '1.35rem', marginTop: '4px' }}>
-              {brandDraft.name || 'Coworking'}
+              {brandDraft.name || 'Espacio Coworking'}
             </div>
             <div className="live-badge" style={{ marginTop: '8px' }}>
               <span className="live-pulse" /> Sincronizado en vivo
@@ -386,211 +408,22 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
               </div>
             </div>
 
-            {/* TAB: RESERVAS Y CONFIGURACIÓN DE TIEMPOS */}
+            {/* TAB 1: RESERVAS Y OCUPACIÓN EN TIEMPO REAL (ARRIBA DEL TODO) */}
             {tab === 'bookings' && (
               <>
-                {/* Configuración de tiempos de reserva y calendario en tiempo real */}
-                <div className="panel-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
-                    <div>
-                      <div className="eyebrow" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <Clock size={14} /> Reglas del motor de reservas
-                      </div>
-                      <h2 className="font-serif" style={{ margin: '4px 0 0', fontSize: '1.6rem', fontWeight: 400 }}>
-                        Configuración de cantidad de tiempo y calendario en tiempo real
-                      </h2>
-                    </div>
-                  </div>
-
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      await api.updateSettings('bookingRules', rulesDraft);
-                      flash('Configuración de tiempos y calendario actualizada en tiempo real.');
-                      loadDashboard();
-                    }}
-                  >
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '14px' }}>
-                      <div className="field">
-                        <label>Apertura del calendario</label>
-                        <input
-                          type="time"
-                          className="input"
-                          value={rulesDraft.openTime}
-                          onChange={(e) => setRulesDraft({ ...rulesDraft, openTime: e.target.value })}
-                        />
-                      </div>
-                      <div className="field">
-                        <label>Cierre del calendario</label>
-                        <input
-                          type="time"
-                          className="input"
-                          value={rulesDraft.closeTime}
-                          onChange={(e) => setRulesDraft({ ...rulesDraft, closeTime: e.target.value })}
-                        />
-                      </div>
-                      <div className="field">
-                        <label>Intervalo de bloques</label>
-                        <select
-                          className="select"
-                          value={rulesDraft.slotIntervalMinutes}
-                          onChange={(e) => setRulesDraft({ ...rulesDraft, slotIntervalMinutes: Number(e.target.value) })}
-                        >
-                          <option value={15}>Cada 15 minutos</option>
-                          <option value={30}>Cada 30 minutos</option>
-                          <option value={60}>Cada 1 hora (60 min)</option>
-                          <option value={120}>Cada 2 horas (120 min)</option>
-                        </select>
-                      </div>
-                      <div className="field">
-                        <label>Margen entre reservas</label>
-                        <select
-                          className="select"
-                          value={rulesDraft.bufferMinutes}
-                          onChange={(e) => setRulesDraft({ ...rulesDraft, bufferMinutes: Number(e.target.value) })}
-                        >
-                          <option value={0}>Sin margen (0 min)</option>
-                          <option value={15}>15 min de preparación</option>
-                          <option value={30}>30 min de preparación</option>
-                          <option value={60}>60 min de preparación</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '14px' }}>
-                      <div className="field">
-                        <label>Tiempo mínimo por reserva (min)</label>
-                        <input
-                          type="number"
-                          className="input"
-                          min={15}
-                          step={15}
-                          value={rulesDraft.minDurationMinutes}
-                          onChange={(e) => setRulesDraft({ ...rulesDraft, minDurationMinutes: Number(e.target.value) })}
-                        />
-                      </div>
-                      <div className="field">
-                        <label>Tiempo máximo por reserva (min)</label>
-                        <input
-                          type="number"
-                          className="input"
-                          min={30}
-                          step={15}
-                          value={rulesDraft.maxDurationMinutes}
-                          onChange={(e) => setRulesDraft({ ...rulesDraft, maxDurationMinutes: Number(e.target.value) })}
-                        />
-                      </div>
-                      <div className="field">
-                        <label>Días mín. / máx. (modalidad diaria)</label>
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <input
-                            type="number"
-                            className="input"
-                            min={1}
-                            value={rulesDraft.minDays}
-                            onChange={(e) => setRulesDraft({ ...rulesDraft, minDays: Number(e.target.value) })}
-                            title="Mínimo de días"
-                          />
-                          <input
-                            type="number"
-                            className="input"
-                            min={1}
-                            value={rulesDraft.maxDays}
-                            onChange={(e) => setRulesDraft({ ...rulesDraft, maxDays: Number(e.target.value) })}
-                            title="Máximo de días"
-                          />
-                        </div>
-                      </div>
-                      <div className="field">
-                        <label>Meses mín. / máx. (mensual)</label>
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <input
-                            type="number"
-                            className="input"
-                            min={1}
-                            value={rulesDraft.minMonths}
-                            onChange={(e) => setRulesDraft({ ...rulesDraft, minMonths: Number(e.target.value) })}
-                            title="Mínimo de meses"
-                          />
-                          <input
-                            type="number"
-                            className="input"
-                            min={1}
-                            value={rulesDraft.maxMonths}
-                            onChange={(e) => setRulesDraft({ ...rulesDraft, maxMonths: Number(e.target.value) })}
-                            title="Máximo de meses"
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="field">
-                      <label>
-                        Cantidades de tiempo habilitadas para elegir en el calendario (clic para activar o quitar)
-                      </label>
-                      <div className="duration-pills" style={{ marginBottom: '10px' }}>
-                        {allDurationChoices.map((mins) => {
-                          const active = (rulesDraft.allowedDurationsMinutes || []).includes(mins);
-                          return (
-                            <button
-                              key={mins}
-                              type="button"
-                              className={`duration-pill ${active ? 'active' : ''}`}
-                              onClick={() => toggleAllowedDuration(mins)}
-                            >
-                              {formatDurationLabel(mins)} ({mins}m)
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div style={{ display: 'flex', gap: '10px', alignItems: 'center', maxWidth: '420px' }}>
-                        <input
-                          type="number"
-                          className="input"
-                          placeholder="Agregar duración personalizada en minutos (ej. 150)"
-                          value={customMinutesInput}
-                          onChange={(e) => setCustomMinutesInput(e.target.value)}
-                        />
-                        <button type="button" className="btn btn-outline btn-sm" onClick={addCustomDuration} style={{ whiteSpace: 'nowrap' }}>
-                          + Agregar tiempo
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="field">
-                      <label>Días de la semana abiertos en el calendario</label>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', fontSize: '0.88rem', paddingTop: '4px' }}>
-                        {WEEKDAY_OPTIONS.map((w) => (
-                          <label key={w.day} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <input
-                              type="checkbox"
-                              checked={(rulesDraft.openDays || []).includes(w.day)}
-                              onChange={() => toggleOpenDay(w.day)}
-                            />
-                            {w.label}
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-
-                    <button type="submit" className="btn btn-primary btn-sm">
-                      Guardar configuración de tiempos
-                    </button>
-                  </form>
-                </div>
-
-                {/* Listado de reservas */}
                 <div className="panel-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '18px' }}>
-                    <h2 className="font-serif" style={{ margin: 0, fontSize: '1.6rem', fontWeight: 400 }}>
-                      Reservas y solicitudes en tiempo real
-                    </h2>
+                    <div>
+                      <div className="eyebrow">Gestión operativa de reservas</div>
+                      <h2 className="font-serif" style={{ margin: '4px 0 0', fontSize: '1.65rem', fontWeight: 400 }}>
+                        Reservas registradas ({dashboard.bookings.length})
+                      </h2>
+                    </div>
                     <div className="filter-tabs">
                       {[
-                        ['all', 'Todas'],
-                        ['pending', 'Pendientes'],
-                        ['confirmed', 'Confirmadas'],
+                        ['all', `Todas (${dashboard.bookings.length})`],
+                        ['pending', `Pendientes (${dashboard.stats.pendingBookings})`],
+                        ['confirmed', `Confirmadas (${dashboard.stats.confirmedBookings})`],
                         ['completed', 'Completadas'],
                         ['cancelled', 'Canceladas']
                       ].map(([key, label]) => (
@@ -612,7 +445,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                         <tr>
                           <th>Ref.</th>
                           <th>Cliente</th>
-                          <th>Espacio / Plan</th>
+                          <th>Espacio y Unidad</th>
                           <th>Fecha, horario y duración</th>
                           <th>Total</th>
                           <th>Estado</th>
@@ -629,9 +462,9 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                               {b.customer_phone && <div style={{ fontSize: '0.78rem', color: 'var(--ink-subtle)' }}>{b.customer_phone}</div>}
                             </td>
                             <td>
-                              {b.space_name || b.plan_name || '—'}
+                              <strong>{b.space_name || b.plan_name || '—'}</strong>
                               <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
-                                {b.booking_type} · {b.guests} pers.
+                                Unidad #{String(b.unit_number || 1).padStart(2, '0')} · {b.booking_type === 'hourly' ? 'Por horas' : b.booking_type === 'daily' ? 'Por días' : 'Mensual'} · {b.guests} pers.
                               </div>
                             </td>
                             <td className="font-mono" style={{ fontSize: '0.8rem' }}>
@@ -683,6 +516,61 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                   </div>
                 </div>
 
+                {/* Mapa en vivo de ocupación de unidades por fecha */}
+                <div className="panel-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
+                    <div>
+                      <div className="eyebrow">Monitor en tiempo real</div>
+                      <h3 className="font-serif" style={{ margin: '4px 0 0', fontSize: '1.45rem', fontWeight: 400 }}>
+                        Unidades / Puestos disponibles por espacio y fecha
+                      </h3>
+                    </div>
+                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                      <select
+                        className="select"
+                        style={{ width: 'auto' }}
+                        value={inspectSpaceId}
+                        onChange={(e) => setInspectSpaceId(e.target.value)}
+                      >
+                        {dashboard.spaces.map((s) => (
+                          <option key={s.id} value={s.id}>{s.name}</option>
+                        ))}
+                      </select>
+                      <input
+                        type="date"
+                        className="input"
+                        style={{ width: 'auto' }}
+                        value={inspectDate}
+                        onChange={(e) => setInspectDate(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {inspectData && (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: '10px' }}>
+                      {(inspectData.units || []).map((u) => (
+                        <div
+                          key={u.unitNumber}
+                          style={{
+                            padding: '12px',
+                            borderRadius: '4px',
+                            border: `1px solid ${u.available ? '#b7d7c4' : '#e6b8b8'}`,
+                            backgroundColor: u.available ? 'var(--ok-soft)' : 'var(--danger-soft)',
+                            color: u.available ? 'var(--ok)' : 'var(--danger)'
+                          }}
+                        >
+                          <div className="font-mono" style={{ fontWeight: 600, fontSize: '0.84rem', display: 'flex', justifyContent: 'space-between' }}>
+                            <span>{u.label}</span>
+                            <span>{u.available ? '● Libre' : '✕ Ocupado'}</span>
+                          </div>
+                          <div style={{ fontSize: '0.75rem', marginTop: '4px' }}>{u.statusText}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Crear reserva manual y Bloquear horarios */}
                 <div className="field-grid" style={{ gap: '24px' }}>
                   <div className="panel-card">
                     <h3 className="font-serif" style={{ marginTop: 0, fontSize: '1.35rem', fontWeight: 400 }}>
@@ -701,17 +589,29 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                         }
                       }}
                     >
-                      <div className="field">
-                        <label>Espacio</label>
-                        <select
-                          className="select"
-                          value={manualBooking.space_id}
-                          onChange={(e) => setManualBooking({ ...manualBooking, space_id: e.target.value })}
-                        >
-                          {dashboard.spaces.map((s) => (
-                            <option key={s.id} value={s.id}>{s.name}</option>
-                          ))}
-                        </select>
+                      <div className="field-grid">
+                        <div className="field">
+                          <label>Espacio</label>
+                          <select
+                            className="select"
+                            value={manualBooking.space_id}
+                            onChange={(e) => setManualBooking({ ...manualBooking, space_id: e.target.value })}
+                          >
+                            {dashboard.spaces.map((s) => (
+                              <option key={s.id} value={s.id}>{s.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label>N° de Unidad / Puesto</label>
+                          <input
+                            type="number"
+                            min={1}
+                            className="input"
+                            value={manualBooking.unit_number}
+                            onChange={(e) => setManualBooking({ ...manualBooking, unit_number: Number(e.target.value) })}
+                          />
+                        </div>
                       </div>
                       <div className="field-grid">
                         <div className="field">
@@ -870,13 +770,200 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
               </>
             )}
 
-            {/* TAB: ESPACIOS */}
+            {/* TAB 2: CONFIGURACIÓN DE TIEMPOS Y CALENDARIO */}
+            {tab === 'time-rules' && (
+              <div className="panel-card">
+                <div style={{ marginBottom: '16px' }}>
+                  <div className="eyebrow" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Clock size={14} /> Reglas del motor de reservas
+                  </div>
+                  <h2 className="font-serif" style={{ margin: '4px 0 0', fontSize: '1.6rem', fontWeight: 400 }}>
+                    Configuración de cantidad de tiempo y calendario en tiempo real
+                  </h2>
+                </div>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    await api.updateSettings('bookingRules', rulesDraft);
+                    flash('Configuración de tiempos y calendario actualizada en tiempo real.');
+                    loadDashboard();
+                  }}
+                >
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '14px' }}>
+                    <div className="field">
+                      <label>Apertura del calendario</label>
+                      <input
+                        type="time"
+                        className="input"
+                        value={rulesDraft.openTime}
+                        onChange={(e) => setRulesDraft({ ...rulesDraft, openTime: e.target.value })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Cierre del calendario</label>
+                      <input
+                        type="time"
+                        className="input"
+                        value={rulesDraft.closeTime}
+                        onChange={(e) => setRulesDraft({ ...rulesDraft, closeTime: e.target.value })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Intervalo de bloques</label>
+                      <select
+                        className="select"
+                        value={rulesDraft.slotIntervalMinutes}
+                        onChange={(e) => setRulesDraft({ ...rulesDraft, slotIntervalMinutes: Number(e.target.value) })}
+                      >
+                        <option value={15}>Cada 15 minutos</option>
+                        <option value={30}>Cada 30 minutos</option>
+                        <option value={60}>Cada 1 hora (60 min)</option>
+                        <option value={120}>Cada 2 horas (120 min)</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Margen entre reservas</label>
+                      <select
+                        className="select"
+                        value={rulesDraft.bufferMinutes}
+                        onChange={(e) => setRulesDraft({ ...rulesDraft, bufferMinutes: Number(e.target.value) })}
+                      >
+                        <option value={0}>Sin margen (0 min)</option>
+                        <option value={15}>15 min de preparación</option>
+                        <option value={30}>30 min de preparación</option>
+                        <option value={60}>60 min de preparación</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '14px' }}>
+                    <div className="field">
+                      <label>Tiempo mínimo por reserva (min)</label>
+                      <input
+                        type="number"
+                        className="input"
+                        min={15}
+                        step={15}
+                        value={rulesDraft.minDurationMinutes}
+                        onChange={(e) => setRulesDraft({ ...rulesDraft, minDurationMinutes: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Tiempo máximo por reserva (min)</label>
+                      <input
+                        type="number"
+                        className="input"
+                        min={30}
+                        step={15}
+                        value={rulesDraft.maxDurationMinutes}
+                        onChange={(e) => setRulesDraft({ ...rulesDraft, maxDurationMinutes: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Días mín. / máx. (modalidad diaria)</label>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <input
+                          type="number"
+                          className="input"
+                          min={1}
+                          value={rulesDraft.minDays}
+                          onChange={(e) => setRulesDraft({ ...rulesDraft, minDays: Number(e.target.value) })}
+                        />
+                        <input
+                          type="number"
+                          className="input"
+                          min={1}
+                          value={rulesDraft.maxDays}
+                          onChange={(e) => setRulesDraft({ ...rulesDraft, maxDays: Number(e.target.value) })}
+                        />
+                      </div>
+                    </div>
+                    <div className="field">
+                      <label>Meses mín. / máx. (mensual)</label>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <input
+                          type="number"
+                          className="input"
+                          min={1}
+                          value={rulesDraft.minMonths}
+                          onChange={(e) => setRulesDraft({ ...rulesDraft, minMonths: Number(e.target.value) })}
+                        />
+                        <input
+                          type="number"
+                          className="input"
+                          min={1}
+                          value={rulesDraft.maxMonths}
+                          onChange={(e) => setRulesDraft({ ...rulesDraft, maxMonths: Number(e.target.value) })}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label>
+                      Cantidades de tiempo habilitadas para elegir en el calendario (clic para activar o quitar)
+                    </label>
+                    <div className="duration-pills" style={{ marginBottom: '10px' }}>
+                      {allDurationChoices.map((mins) => {
+                        const active = (rulesDraft.allowedDurationsMinutes || []).includes(mins);
+                        return (
+                          <button
+                            key={mins}
+                            type="button"
+                            className={`duration-pill ${active ? 'active' : ''}`}
+                            onClick={() => toggleAllowedDuration(mins)}
+                          >
+                            {formatDurationLabel(mins)} ({mins}m)
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '10px', alignItems: 'center', maxWidth: '420px' }}>
+                      <input
+                        type="number"
+                        className="input"
+                        placeholder="Agregar duración personalizada en minutos (ej. 150)"
+                        value={customMinutesInput}
+                        onChange={(e) => setCustomMinutesInput(e.target.value)}
+                      />
+                      <button type="button" className="btn btn-outline btn-sm" onClick={addCustomDuration} style={{ whiteSpace: 'nowrap' }}>
+                        + Agregar tiempo
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label>Días de la semana abiertos en el calendario</label>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', fontSize: '0.88rem', paddingTop: '4px' }}>
+                      {WEEKDAY_OPTIONS.map((w) => (
+                        <label key={w.day} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <input
+                            type="checkbox"
+                            checked={(rulesDraft.openDays || []).includes(w.day)}
+                            onChange={() => toggleOpenDay(w.day)}
+                          />
+                          {w.label}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button type="submit" className="btn btn-primary btn-sm">
+                    Guardar configuración de tiempos
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {/* TAB 3: ESPACIOS */}
             {tab === 'spaces' && (
               <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 0.9fr', gap: '24px', alignItems: 'start' }}>
                 <div className="panel-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                     <h2 className="font-serif" style={{ margin: 0, fontSize: '1.55rem', fontWeight: 400 }}>
-                      Espacios cargados ({dashboard.spaces.length})
+                      Espacios y unidades ({dashboard.spaces.length})
                     </h2>
                     <button type="button" className="btn btn-outline btn-sm" onClick={() => setSpaceForm(EMPTY_SPACE)}>
                       <Plus size={14} /> Nuevo espacio
@@ -887,7 +974,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                     <thead>
                       <tr>
                         <th>Espacio</th>
-                        <th>Tarifas / Tiempo</th>
+                        <th>Tarifas / Unidades</th>
                         <th>Estado</th>
                         <th>Acciones</th>
                       </tr>
@@ -898,18 +985,13 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                           <td>
                             <strong>{sp.name}</strong>
                             <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
-                              {sp.capacity} pers. · {sp.area_sqm} m² · Cupos: {sp.simultaneous_units || 1}
+                              {sp.capacity} pers. · {sp.area_sqm} m² · Unidades: <strong>{sp.simultaneous_units || 1}</strong>
                             </div>
                           </td>
                           <td className="font-mono" style={{ fontSize: '0.78rem' }}>
                             {sp.price_hour > 0 && <div>H: {currency}{sp.price_hour}</div>}
                             {sp.price_day > 0 && <div>D: {currency}{sp.price_day}</div>}
                             {sp.price_month > 0 && <div>M: {currency}{sp.price_month}</div>}
-                            {(sp.min_duration_minutes > 0 || sp.max_duration_minutes > 0) && (
-                              <div style={{ color: 'var(--accent)' }}>
-                                {sp.min_duration_minutes || '—'}m a {sp.max_duration_minutes || '—'}m
-                              </div>
-                            )}
                           </td>
                           <td>
                             <span className={`badge ${sp.is_active ? 'badge-ok' : 'badge-neutral'}`}>
@@ -1033,14 +1115,14 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                         />
                       </div>
                       <div className="field">
-                        <label>Cupos simultáneos</label>
+                        <label>Cantidad de unidades</label>
                         <input
                           type="number"
                           min={1}
                           className="input"
                           value={spaceForm.simultaneous_units || 1}
                           onChange={(e) => setSpaceForm({ ...spaceForm, simultaneous_units: Number(e.target.value) })}
-                          title="Cuántas reservas pueden coincidir a la misma hora en este espacio"
+                          title="Cuántos escritorios, puestos u oficinas físicas tiene este espacio"
                         />
                       </div>
                     </div>
@@ -1071,43 +1153,6 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                           className="input"
                           value={spaceForm.price_month}
                           onChange={(e) => setSpaceForm({ ...spaceForm, price_month: Number(e.target.value) })}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Límites de tiempo específicos para este espacio (0 = usar regla global) */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
-                      <div className="field">
-                        <label>Mín. minutos (0=global)</label>
-                        <input
-                          type="number"
-                          min={0}
-                          step={15}
-                          className="input"
-                          value={spaceForm.min_duration_minutes || 0}
-                          onChange={(e) => setSpaceForm({ ...spaceForm, min_duration_minutes: Number(e.target.value) })}
-                        />
-                      </div>
-                      <div className="field">
-                        <label>Máx. minutos (0=global)</label>
-                        <input
-                          type="number"
-                          min={0}
-                          step={15}
-                          className="input"
-                          value={spaceForm.max_duration_minutes || 0}
-                          onChange={(e) => setSpaceForm({ ...spaceForm, max_duration_minutes: Number(e.target.value) })}
-                        />
-                      </div>
-                      <div className="field">
-                        <label>Intervalo min (0=global)</label>
-                        <input
-                          type="number"
-                          min={0}
-                          step={15}
-                          className="input"
-                          value={spaceForm.slot_interval_minutes || 0}
-                          onChange={(e) => setSpaceForm({ ...spaceForm, slot_interval_minutes: Number(e.target.value) })}
                         />
                       </div>
                     </div>
@@ -1221,7 +1266,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
               </div>
             )}
 
-            {/* TAB: PLANES */}
+            {/* TAB 4: PLANES */}
             {tab === 'plans' && (
               <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 0.9fr', gap: '24px', alignItems: 'start' }}>
                 <div className="panel-card">
@@ -1337,7 +1382,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
               </div>
             )}
 
-            {/* TAB: CMS COMPLETO */}
+            {/* TAB 5: CMS COMPLETO */}
             {tab === 'cms' && (
               <div style={{ display: 'grid', gap: '24px' }}>
                 <div className="panel-card">
@@ -1471,7 +1516,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
               </div>
             )}
 
-            {/* TAB: AMENIDADES, TESTIMONIOS, FAQ */}
+            {/* TAB 6: AMENIDADES, TESTIMONIOS, FAQ */}
             {tab === 'editorial' && (
               <div style={{ display: 'grid', gap: '24px' }}>
                 <div className="panel-card">
@@ -1557,7 +1602,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
               </div>
             )}
 
-            {/* TAB: VISITAS Y MENSAJES */}
+            {/* TAB 7: VISITAS Y MENSAJES */}
             {tab === 'inquiries' && (
               <div className="panel-card">
                 <h2 className="font-serif" style={{ marginTop: 0, fontSize: '1.55rem', fontWeight: 400 }}>
@@ -1618,7 +1663,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
               </div>
             )}
 
-            {/* TAB: SEGURIDAD */}
+            {/* TAB 8: SEGURIDAD */}
             {tab === 'security' && (
               <div className="panel-card" style={{ maxWidth: '540px' }}>
                 <h2 className="font-serif" style={{ marginTop: 0, fontSize: '1.5rem', fontWeight: 400 }}>
