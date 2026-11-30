@@ -13,7 +13,7 @@ export default function Navbar({ brand, sections, onOpenAdmin }) {
       <header className="navbar">
         <div className="container navbar-inner">
           <a href="#top" className="brand-mark">
-            <span className="brand-monogram">{brand.monogram || 'A·M'}</span>
+            <span className="brand-monogram">{brand.monogram || 'CW'}</span>
             <span>
               <span className="brand-name">{brand.name}</span>
               <span className="brand-sub">{brand.tagline}</span>

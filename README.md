@@ -1,4 +1,4 @@
-# Atelier & Mesa — Plataforma Web de Coworking 100% Gestionable
+# Espacio Coworking — Plataforma Web de Coworking 100% Gestionable
 
 Aplicación web para alquiler de espacios de coworking (escritorios flexibles, puestos dedicados, oficinas privadas y salas por hora) desarrollada con **React + Vite** en el frontend y **Node.js + Express + SQLite (`node:sqlite`)** en el backend.
 
@@ -29,7 +29,7 @@ npm run dev
 
 ### Credenciales iniciales de administración
 
-- **Email:** `admin@ateliermesa.uy`
+- **Email:** `admin@coworking.com`
 - **Contraseña:** `Coworking2026!`
 
 *(Recomendado cambiar la contraseña desde la pestaña **Cuenta y seguridad** del panel).*

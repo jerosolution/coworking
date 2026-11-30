@@ -77,7 +77,7 @@ const EMPTY_PLAN = {
 
 export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
   const [token, setAuthToken] = useState(getToken());
-  const [loginEmail, setLoginEmail] = useState('admin@ateliermesa.uy');
+  const [loginEmail, setLoginEmail] = useState('admin@coworking.com');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
 

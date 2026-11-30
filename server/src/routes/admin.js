@@ -497,7 +497,7 @@ router.post('/bookings', (req, res) => {
   if (!b.customer_name?.trim() || !b.customer_email?.trim() || !b.booking_date) {
     return res.status(400).json({ error: 'Cliente, email y fecha son obligatorios.' });
   }
-  const refCode = `AM-${Math.floor(1000 + Math.random() * 9000)}-${Date.now().toString().slice(-3)}`;
+  const refCode = `CW-${Math.floor(1000 + Math.random() * 9000)}-${Date.now().toString().slice(-3)}`;
   const info = db
     .prepare(
       `INSERT INTO bookings (

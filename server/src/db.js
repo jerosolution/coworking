@@ -169,6 +169,24 @@ function runMigrations() {
   tryExec(`ALTER TABLE bookings ADD COLUMN end_date TEXT NOT NULL DEFAULT ''`);
   tryExec(`ALTER TABLE bookings ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60`);
   tryExec(`ALTER TABLE bookings ADD COLUMN duration_units INTEGER NOT NULL DEFAULT 1`);
+
+  // Actualizar nombre de marca por defecto a un nombre genérico si tenía el nombre de ejemplo anterior
+  try {
+    const brandRow = db.prepare(`SELECT value_json FROM site_settings WHERE key = 'brand'`).get();
+    if (brandRow) {
+      const parsed = JSON.parse(brandRow.value_json);
+      if (parsed.name === 'Atelier & Mesa') {
+        parsed.name = 'Espacio Coworking';
+        parsed.monogram = 'CW';
+        parsed.tagline = 'Oficinas, salas y escritorios';
+        parsed.email = 'info@coworking.com';
+        db.prepare(`UPDATE site_settings SET value_json = ? WHERE key = 'brand'`).run(JSON.stringify(parsed));
+      }
+    }
+    db.prepare(`UPDATE admins SET email = 'admin@coworking.com' WHERE email = 'admin@ateliermesa.uy'`).run();
+  } catch {
+    // ignore migration error
+  }
 }
 
 function upsertSettingIfMissing(key, value) {
@@ -183,20 +201,20 @@ function seedInitialData() {
   if (adminCount === 0) {
     db.prepare('INSERT INTO admins (name, email, password_hash) VALUES (?, ?, ?)').run(
       'Administración',
-      'admin@ateliermesa.uy',
+      'admin@coworking.com',
       hashPassword('Coworking2026!')
     );
   }
 
   upsertSettingIfMissing('brand', {
-    name: 'Atelier & Mesa',
-    monogram: 'A·M',
-    tagline: 'Casa de trabajo compartido',
+    name: 'Espacio Coworking',
+    monogram: 'CW',
+    tagline: 'Oficinas, salas y escritorios',
     city: 'Centro · Montevideo',
-    address: 'Sarandí 482, Piso 2',
+    address: 'Av. Principal 482, Piso 2',
     phone: '+598 2915 4420',
     whatsapp: '+598 99 412 830',
-    email: 'hola@ateliermesa.uy',
+    email: 'info@coworking.com',
     hoursWeekday: 'Lunes a viernes · 08:00 a 20:30',
     hoursWeekend: 'Sábados · 09:30 a 14:00',
     mapUrl: 'https://maps.google.com',
