@@ -155,6 +155,7 @@ function runMigrations() {
   tryExec(`ALTER TABLE spaces ADD COLUMN slot_interval_minutes INTEGER NOT NULL DEFAULT 0`);
   tryExec(`ALTER TABLE spaces ADD COLUMN custom_durations_json TEXT NOT NULL DEFAULT '[]'`);
   tryExec(`ALTER TABLE spaces ADD COLUMN simultaneous_units INTEGER NOT NULL DEFAULT 1`);
+  tryExec(`UPDATE spaces SET simultaneous_units = 12 WHERE category = 'escritorio_flexible' AND simultaneous_units = 1`);
 
   tryExec(`ALTER TABLE bookings ADD COLUMN end_date TEXT NOT NULL DEFAULT ''`);
   tryExec(`ALTER TABLE bookings ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60`);
