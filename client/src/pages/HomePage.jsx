@@ -12,7 +12,7 @@ import TourContactSection from '../components/TourContactSection';
 import Footer from '../components/Footer';
 import SpaceDetailModal from '../components/SpaceDetailModal';
 
-export default function HomePage({ data, onOpenAdmin, onRefresh }) {
+export default function HomePage({ data, onOpenUser, onOpenAdmin, onRefresh, canInstallPwa, onInstallPwa }) {
   const { settings, spaces, plans, amenities, testimonials, faqs } = data;
   const brand = settings.brand || {};
   const hero = settings.hero || {};
@@ -27,7 +27,14 @@ export default function HomePage({ data, onOpenAdmin, onRefresh }) {
 
   return (
     <div data-theme={brand.themePreset || 'caliza'}>
-      <Navbar brand={brand} sections={sections} onOpenAdmin={onOpenAdmin} />
+      <Navbar
+        brand={brand}
+        sections={sections}
+        onOpenUser={onOpenUser}
+        onOpenAdmin={onOpenAdmin}
+        canInstallPwa={canInstallPwa}
+        onInstallPwa={onInstallPwa}
+      />
 
       <main>
         <Hero hero={hero} brand={brand} />
@@ -89,6 +96,7 @@ export default function HomePage({ data, onOpenAdmin, onRefresh }) {
             setInitialSelection(null);
           }}
           onBooked={onRefresh}
+          onOpenUser={onOpenUser}
         />
       )}
     </div>

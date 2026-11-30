@@ -1,6 +1,11 @@
 import React from 'react';
+import { Download, User } from 'lucide-react';
+import { getSavedUser } from '../api/client';
 
-export default function Navbar({ brand, sections, onOpenAdmin }) {
+export default function Navbar({ brand, sections, onOpenUser, onOpenAdmin, canInstallPwa, onInstallPwa }) {
+  const savedUser = getSavedUser();
+  const userLabel = savedUser?.name ? `Mi Cuenta · ${savedUser.name.split(' ')[0]}` : 'Mi Cuenta';
+
   return (
     <>
       <div className="topbar">
@@ -29,11 +34,14 @@ export default function Navbar({ brand, sections, onOpenAdmin }) {
           </nav>
 
           <div className="nav-actions">
-            {sections.showTourForm !== false && (
-              <a href="#visita" className="btn btn-outline btn-sm">
-                Agendar visita
-              </a>
+            {canInstallPwa && (
+              <button type="button" onClick={onInstallPwa} className="btn btn-outline btn-sm">
+                <Download size={14} /> Instalar App
+              </button>
             )}
+            <button type="button" onClick={onOpenUser} className="btn btn-outline btn-sm">
+              <User size={14} /> {userLabel}
+            </button>
             <button type="button" onClick={onOpenAdmin} className="btn btn-primary btn-sm">
               Panel Admin
             </button>

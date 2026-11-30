@@ -1,4 +1,6 @@
 const TOKEN_KEY = 'cw_admin_token';
+const USER_TOKEN_KEY = 'cw_user_token';
+const USER_PROFILE_KEY = 'cw_user_profile';
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY) || '';
@@ -9,14 +11,41 @@ export function setToken(token) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+export function getUserToken() {
+  return localStorage.getItem(USER_TOKEN_KEY) || '';
+}
+
+export function setUserToken(token) {
+  if (token) localStorage.setItem(USER_TOKEN_KEY, token);
+  else localStorage.removeItem(USER_TOKEN_KEY);
+}
+
+export function getSavedUser() {
+  try {
+    const raw = localStorage.getItem(USER_PROFILE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSavedUser(user) {
+  if (user) localStorage.setItem(USER_PROFILE_KEY, JSON.stringify(user));
+  else localStorage.removeItem(USER_PROFILE_KEY);
+}
+
 async function request(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (!(options.body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
   }
-  const token = getToken();
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+
+  if (path.startsWith('/api/admin')) {
+    const adminToken = getToken();
+    if (adminToken) headers.Authorization = `Bearer ${adminToken}`;
+  } else {
+    const userToken = getUserToken();
+    if (userToken) headers.Authorization = `Bearer ${userToken}`;
   }
 
   const res = await fetch(path, { ...options, headers });
@@ -78,6 +107,14 @@ export const api = {
   createBooking: (payload) => request('/api/public/bookings', { method: 'POST', body: JSON.stringify(payload) }),
   createInquiry: (payload) => request('/api/public/inquiries', { method: 'POST', body: JSON.stringify(payload) }),
 
+  /* Cuenta de Usuario / Cliente */
+  userRegister: (payload) => request('/api/user/register', { method: 'POST', body: JSON.stringify(payload) }),
+  userLogin: (email, password) => request('/api/user/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  getUserMe: () => request('/api/user/me'),
+  updateUserProfile: (payload) => request('/api/user/profile', { method: 'PUT', body: JSON.stringify(payload) }),
+  cancelUserBooking: (id) => request(`/api/user/bookings/${id}/cancel`, { method: 'POST' }),
+
+  /* Panel Administrador */
   login: (email, password) => request('/api/admin/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
   getDashboard: () => request('/api/admin/dashboard'),
   uploadImage: (file) => {

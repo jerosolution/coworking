@@ -1,0 +1,871 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  CalendarPlus,
+  Clock,
+  History,
+  LogOut,
+  RotateCcw,
+  User,
+  XCircle
+} from 'lucide-react';
+import {
+  api,
+  formatDurationLabel,
+  getUserToken,
+  setSavedUser,
+  setUserToken,
+  subscribeRealtime
+} from '../api/client';
+
+function todayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function toMinutes(hhmm) {
+  const [h, m] = String(hhmm || '00:00').split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function fromMinutes(total) {
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+const STATUS_LABELS = {
+  pending: { label: 'Pendiente', badge: 'badge-warn' },
+  confirmed: { label: 'Confirmada', badge: 'badge-ok' },
+  completed: { label: 'Completada', badge: 'badge-neutral' },
+  cancelled: { label: 'Cancelada', badge: 'badge-danger' }
+};
+
+export default function UserPage({ spaces = [], settings = {}, onExitUser, onPublicRefresh }) {
+  const brand = settings.brand || {};
+  const currency = brand.currencySymbol || '$';
+
+  const [token, setTokenState] = useState(getUserToken());
+  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'
+  const [authError, setAuthError] = useState('');
+  const [loginForm, setLoginForm] = useState({ email: 'cliente@coworking.com', password: '' });
+  const [registerForm, setRegisterForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    phone: '',
+    company_name: ''
+  });
+
+  const [tab, setTab] = useState('history'); // 'history' | 'quick-book' | 'profile'
+  const [accountData, setAccountData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState({ type: '', text: '' });
+  const [historyFilter, setHistoryFilter] = useState('all');
+
+  // Estado para Reserva Rápida en 1 clic
+  const [quickSpaceId, setQuickSpaceId] = useState(() => spaces[0]?.id || null);
+  const quickSpace = useMemo(
+    () => spaces.find((s) => s.id === Number(quickSpaceId)) || spaces[0],
+    [spaces, quickSpaceId]
+  );
+  const [quickMode, setQuickMode] = useState('hourly');
+  const [quickDate, setQuickDate] = useState(todayIso());
+  const [quickStart, setQuickStart] = useState('09:00');
+  const [quickDuration, setQuickDuration] = useState(60);
+  const [quickUnits, setQuickUnits] = useState(1);
+  const [quickGuests, setQuickGuests] = useState(1);
+  const [quickNotes, setQuickNotes] = useState('');
+  const [dayData, setDayData] = useState(null);
+  const [submittingBook, setSubmittingBook] = useState(false);
+
+  const [profileForm, setProfileForm] = useState({
+    name: '',
+    phone: '',
+    company_name: '',
+    currentPassword: '',
+    newPassword: ''
+  });
+
+  function flash(text, type = 'ok') {
+    setNotice({ type, text });
+    setTimeout(() => setNotice({ type: '', text: '' }), 4500);
+  }
+
+  const loadAccount = useCallback(async () => {
+    if (!getUserToken()) return;
+    setLoading(true);
+    try {
+      const res = await api.getUserMe();
+      setAccountData(res);
+      setSavedUser(res.user);
+      setProfileForm((p) => ({
+        ...p,
+        name: res.user.name || '',
+        phone: res.user.phone || '',
+        company_name: res.user.company_name || ''
+      }));
+    } catch (err) {
+      if (err.message.includes('401') || err.message.toLowerCase().includes('sesión')) {
+        setUserToken('');
+        setSavedUser(null);
+        setTokenState('');
+      } else {
+        flash(err.message, 'err');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    loadAccount();
+    const unsub = subscribeRealtime((evt) => {
+      if (evt.type === 'calendar_updated') {
+        loadAccount();
+      }
+    });
+    return unsub;
+  }, [token, loadAccount]);
+
+  // Ajustar modalidad disponible al cambiar de espacio en Reserva Rápida
+  useEffect(() => {
+    if (!quickSpace) return;
+    if (quickSpace.price_hour > 0) setQuickMode('hourly');
+    else if (quickSpace.price_day > 0) setQuickMode('daily');
+    else setQuickMode('monthly');
+    setQuickGuests(Math.min(quickSpace.capacity || 1, 1));
+  }, [quickSpace]);
+
+  // Cargar disponibilidad horaria en vivo para Reserva Rápida
+  const loadQuickAvailability = useCallback(() => {
+    if (!quickSpace || !token) return;
+    api
+      .getAvailability(quickSpace.id, quickDate)
+      .then((res) => {
+        setDayData(res);
+        const allowed = res.rules?.allowedDurationsMinutes || [60];
+        setQuickDuration((prev) => (allowed.includes(prev) ? prev : allowed[0] || 60));
+        setQuickStart((prev) => {
+          const ok = (res.slots || []).find((s) => s.start === prev && s.available);
+          if (ok) return prev;
+          const firstFree = (res.slots || []).find((s) => s.available);
+          return firstFree ? firstFree.start : prev;
+        });
+      })
+      .catch(() => setDayData(null));
+  }, [quickSpace, quickDate, token]);
+
+  useEffect(() => {
+    loadQuickAvailability();
+  }, [loadQuickAvailability]);
+
+  useEffect(() => {
+    if (!token) return;
+    const unsub = subscribeRealtime((evt) => {
+      if (evt.type === 'calendar_updated' || evt.type === 'settings_updated') {
+        loadQuickAvailability();
+      }
+    });
+    return unsub;
+  }, [token, loadQuickAvailability]);
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    setAuthError('');
+    try {
+      const res = await api.userLogin(loginForm.email, loginForm.password);
+      setUserToken(res.token);
+      setSavedUser(res.user);
+      setTokenState(res.token);
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function handleRegister(e) {
+    e.preventDefault();
+    setAuthError('');
+    try {
+      const res = await api.userRegister(registerForm);
+      setUserToken(res.token);
+      setSavedUser(res.user);
+      setTokenState(res.token);
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  function handleLogout() {
+    setUserToken('');
+    setSavedUser(null);
+    setTokenState('');
+    setAccountData(null);
+  }
+
+  function handleRepeatBooking(b) {
+    if (b.space_id) setQuickSpaceId(b.space_id);
+    setQuickMode(b.booking_type || 'hourly');
+    if (b.duration_minutes) setQuickDuration(Number(b.duration_minutes));
+    if (b.duration_units) setQuickUnits(Number(b.duration_units));
+    setQuickGuests(b.guests || 1);
+    setQuickDate(todayIso());
+    setTab('quick-book');
+    flash('Datos de la reserva cargados. Solo elegí la nueva fecha/horario y confirmá en 1 clic.');
+  }
+
+  async function handleQuickBookSubmit(e) {
+    e.preventDefault();
+    if (!accountData?.user || !quickSpace) return;
+    setSubmittingBook(true);
+    try {
+      const rules = dayData?.rules || { openTime: '08:00', closeTime: '20:00' };
+      const endHhmm = fromMinutes(toMinutes(quickStart) + Number(quickDuration));
+      await api.createBooking({
+        space_id: quickSpace.id,
+        customer_name: accountData.user.name,
+        customer_email: accountData.user.email,
+        customer_phone: accountData.user.phone || '',
+        company_name: accountData.user.company_name || '',
+        booking_type: quickMode,
+        booking_date: quickDate,
+        start_time: quickMode === 'hourly' ? quickStart : rules.openTime,
+        end_time: quickMode === 'hourly' ? endHhmm : rules.closeTime,
+        duration_minutes: quickMode === 'hourly' ? Number(quickDuration) : 60,
+        duration_units: quickMode === 'hourly' ? 1 : Number(quickUnits) || 1,
+        guests: Number(quickGuests) || 1,
+        notes: quickNotes
+      });
+      setQuickNotes('');
+      flash('Reserva creada con éxito y añadida a tu historial.');
+      await loadAccount();
+      if (onPublicRefresh) onPublicRefresh();
+      setTab('history');
+    } catch (err) {
+      flash(err.message, 'err');
+    } finally {
+      setSubmittingBook(false);
+    }
+  }
+
+  if (!token) {
+    return (
+      <div
+        data-theme={brand.themePreset || 'caliza'}
+        style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px', backgroundColor: 'var(--bg)' }}
+      >
+        <div className="form-card" style={{ width: 'min(480px, 100%)' }}>
+          <button type="button" onClick={onExitUser} className="btn btn-outline btn-sm" style={{ marginBottom: '20px' }}>
+            <ArrowLeft size={14} /> Volver al sitio
+          </button>
+
+          <div className="eyebrow">Portal de miembros y clientes</div>
+          <h1 className="font-serif" style={{ fontSize: '2rem', fontWeight: 400, margin: '6px 0 8px' }}>
+            {authMode === 'login' ? 'Ingresar a Mi Cuenta' : 'Crear cuenta de cliente'}
+          </h1>
+          <p style={{ color: 'var(--ink-muted)', fontSize: '0.9rem', margin: '0 0 20px' }}>
+            Consultá todo tu historial de reservas, repetí tus reservas habituales y reservá nuevos horarios en un solo clic sin volver a cargar tus datos.
+          </p>
+
+          <div className="filter-tabs" style={{ marginBottom: '20px' }}>
+            <button
+              type="button"
+              className={`filter-tab ${authMode === 'login' ? 'active' : ''}`}
+              onClick={() => {
+                setAuthError('');
+                setAuthMode('login');
+              }}
+            >
+              Iniciar sesión
+            </button>
+            <button
+              type="button"
+              className={`filter-tab ${authMode === 'register' ? 'active' : ''}`}
+              onClick={() => {
+                setAuthError('');
+                setAuthMode('register');
+              }}
+            >
+              Crear cuenta nueva
+            </button>
+          </div>
+
+          {authError && <div className="alert alert-err">{authError}</div>}
+
+          {authMode === 'login' ? (
+            <form onSubmit={handleLogin}>
+              <div className="field">
+                <label>Email</label>
+                <input
+                  type="email"
+                  className="input"
+                  required
+                  value={loginForm.email}
+                  onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Contraseña</label>
+                <input
+                  type="password"
+                  className="input"
+                  required
+                  placeholder="Ej. Cliente2026!"
+                  value={loginForm.password}
+                  onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                />
+              </div>
+              <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
+                Entrar a mi cuenta
+              </button>
+              <div style={{ marginTop: '14px', padding: '10px 12px', backgroundColor: 'var(--bg-soft)', border: '1px solid var(--border)', fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+                <strong>Cuenta demo lista para probar:</strong><br />
+                Email: <span className="font-mono">cliente@coworking.com</span> · Clave: <span className="font-mono">Cliente2026!</span>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleRegister}>
+              <div className="field">
+                <label>Nombre y apellido *</label>
+                <input
+                  type="text"
+                  className="input"
+                  required
+                  value={registerForm.name}
+                  onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })}
+                />
+              </div>
+              <div className="field-grid">
+                <div className="field">
+                  <label>Email *</label>
+                  <input
+                    type="email"
+                    className="input"
+                    required
+                    value={registerForm.email}
+                    onChange={(e) => setRegisterForm({ ...registerForm, email: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Contraseña (mín. 6) *</label>
+                  <input
+                    type="password"
+                    className="input"
+                    required
+                    value={registerForm.password}
+                    onChange={(e) => setRegisterForm({ ...registerForm, password: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="field-grid">
+                <div className="field">
+                  <label>Teléfono / WhatsApp</label>
+                  <input
+                    type="text"
+                    className="input"
+                    value={registerForm.phone}
+                    onChange={(e) => setRegisterForm({ ...registerForm, phone: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Empresa o estudio</label>
+                  <input
+                    type="text"
+                    className="input"
+                    value={registerForm.company_name}
+                    onChange={(e) => setRegisterForm({ ...registerForm, company_name: e.target.value })}
+                  />
+                </div>
+              </div>
+              <button type="submit" className="btn btn-accent" style={{ width: '100%' }}>
+                Registrarme y ver mi cuenta
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const user = accountData?.user || {};
+  const bookings = accountData?.bookings || [];
+  const stats = accountData?.stats || { totalBookings: 0, activeBookings: 0, completedBookings: 0, totalInvested: 0 };
+
+  const filteredBookings = bookings.filter((b) => {
+    if (historyFilter === 'active') return b.status === 'pending' || b.status === 'confirmed';
+    if (historyFilter === 'completed') return b.status === 'completed';
+    if (historyFilter === 'cancelled') return b.status === 'cancelled';
+    return true;
+  });
+
+  const rules = dayData?.rules || {
+    openTime: '08:00',
+    closeTime: '20:00',
+    slotIntervalMinutes: 30,
+    allowedDurationsMinutes: [60, 120, 180, 240],
+    minDays: 1,
+    maxDays: 20,
+    minMonths: 1,
+    maxMonths: 12
+  };
+  const slots = dayData?.slots || [];
+  const activeSlot = slots.find((s) => s.start === quickStart);
+  const maxFromSelected = activeSlot?.maxDurationMinutes || 480;
+  const startMin = toMinutes(quickStart);
+  const endMin = startMin + Number(quickDuration);
+
+  function quickEstimatedTotal() {
+    if (!quickSpace) return 0;
+    if (quickMode === 'hourly') return Number(((quickSpace.price_hour || 0) * (quickDuration / 60)).toFixed(2));
+    if (quickMode === 'daily') return Number(((quickSpace.price_day || 0) * quickUnits).toFixed(2));
+    return Number(((quickSpace.price_month || 0) * quickUnits).toFixed(2));
+  }
+
+  return (
+    <div className="admin-shell" data-theme={brand.themePreset || 'caliza'}>
+      <aside className="admin-sidebar">
+        <div>
+          <div style={{ paddingBottom: '18px', borderBottom: '1px solid var(--border)', marginBottom: '18px' }}>
+            <div className="eyebrow">Mi Cuenta</div>
+            <div className="font-serif" style={{ fontSize: '1.35rem', marginTop: '4px' }}>
+              {user.name || 'Cliente'}
+            </div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)', marginTop: '2px' }}>{user.email}</div>
+          </div>
+
+          <nav>
+            <button
+              type="button"
+              className={`admin-nav-btn ${tab === 'history' ? 'active' : ''}`}
+              onClick={() => setTab('history')}
+            >
+              <History size={16} />
+              <span>Mis reservas e historial</span>
+            </button>
+            <button
+              type="button"
+              className={`admin-nav-btn ${tab === 'quick-book' ? 'active' : ''}`}
+              onClick={() => setTab('quick-book')}
+            >
+              <CalendarPlus size={16} />
+              <span>Reserva rápida (1 clic)</span>
+            </button>
+            <button
+              type="button"
+              className={`admin-nav-btn ${tab === 'profile' ? 'active' : ''}`}
+              onClick={() => setTab('profile')}
+            >
+              <User size={16} />
+              <span>Mis datos y perfil</span>
+            </button>
+          </nav>
+        </div>
+
+        <div style={{ borderTop: '1px solid var(--border)', paddingTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <button type="button" className="btn btn-outline btn-sm" onClick={onExitUser}>
+            <ArrowLeft size={14} /> Volver a la web
+          </button>
+          <button type="button" className="btn btn-outline btn-sm" onClick={handleLogout}>
+            <LogOut size={14} /> Cerrar sesión
+          </button>
+        </div>
+      </aside>
+
+      <main className="admin-main">
+        {notice.text && (
+          <div className={`alert ${notice.type === 'err' ? 'alert-err' : 'alert-ok'}`}>{notice.text}</div>
+        )}
+
+        {/* KPIs del usuario */}
+        <div className="kpi-grid">
+          <div className="kpi-card">
+            <small>Total en historial</small>
+            <strong>{stats.totalBookings}</strong>
+          </div>
+          <div className="kpi-card">
+            <small>Reservas activas / próximas</small>
+            <strong>{stats.activeBookings}</strong>
+          </div>
+          <div className="kpi-card">
+            <small>Reservas completadas</small>
+            <strong>{stats.completedBookings}</strong>
+          </div>
+          <div className="kpi-card">
+            <small>Total reservado</small>
+            <strong>{currency}{stats.totalInvested}</strong>
+          </div>
+        </div>
+
+        {/* TAB 1: HISTORIAL DE RESERVAS */}
+        {tab === 'history' && (
+          <div className="panel-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
+              <div>
+                <div className="eyebrow">Historial sincronizado en tiempo real</div>
+                <h2 className="font-serif" style={{ margin: '4px 0 0', fontSize: '1.65rem', fontWeight: 400 }}>
+                  Mis reservas ({bookings.length})
+                </h2>
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                <div className="filter-tabs">
+                  {[
+                    ['all', 'Todas'],
+                    ['active', 'Activas / Próximas'],
+                    ['completed', 'Completadas'],
+                    ['cancelled', 'Canceladas']
+                  ].map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className={`filter-tab ${historyFilter === k ? 'active' : ''}`}
+                      onClick={() => setHistoryFilter(k)}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+                <button type="button" className="btn btn-accent btn-sm" onClick={() => setTab('quick-book')}>
+                  <CalendarPlus size={14} /> Nueva reserva rápida
+                </button>
+              </div>
+            </div>
+
+            {loading && !accountData ? (
+              <p>Cargando tu historial...</p>
+            ) : filteredBookings.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--ink-muted)' }}>
+                <p style={{ marginBottom: '16px' }}>No tenés reservas en esta categoría todavía.</p>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => setTab('quick-book')}>
+                  Hacer mi primera reserva en 1 clic
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gap: '14px' }}>
+                {filteredBookings.map((b) => {
+                  const st = STATUS_LABELS[b.status] || { label: b.status, badge: 'badge-neutral' };
+                  const canCancel = b.status === 'pending' || b.status === 'confirmed';
+                  return (
+                    <div
+                      key={b.id}
+                      className="user-booking-card"
+                    >
+                      <img
+                        src={b.space_cover || '/images/hero-lounge.jpg'}
+                        alt={b.space_name || 'Espacio'}
+                        style={{ width: '96px', height: '68px', objectFit: 'cover', border: '1px solid var(--border)' }}
+                      />
+
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '4px' }}>
+                          <span className="font-mono" style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+                            {b.reference_code}
+                          </span>
+                          <span className={`badge ${st.badge}`}>{st.label}</span>
+                          <span className="font-mono" style={{ fontSize: '0.8rem' }}>
+                            {b.booking_date}
+                            {b.end_date && b.end_date !== b.booking_date ? ` al ${b.end_date}` : ''} · {b.start_time} a {b.end_time}
+                          </span>
+                        </div>
+
+                        <h3 className="font-serif" style={{ margin: '0 0 4px', fontSize: '1.25rem', fontWeight: 400 }}>
+                          {b.space_name || b.plan_name || 'Espacio Coworking'}
+                        </h3>
+
+                        <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+                          Modalidad: <strong>{b.booking_type === 'hourly' ? 'Por horas' : b.booking_type === 'daily' ? 'Por día' : 'Mensual'}</strong>
+                          {b.booking_type === 'hourly' && b.duration_minutes ? ` (${formatDurationLabel(b.duration_minutes)})` : ''}
+                          {' · '}
+                          {b.guests} {b.guests === 1 ? 'persona' : 'personas'}
+                          {' · '}
+                          Importe: <strong className="font-mono">{currency}{b.total_price}</strong>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        {b.space_id && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={() => handleRepeatBooking(b)}
+                            title="Cargar este mismo espacio y duración para reservar otra fecha"
+                          >
+                            <RotateCcw size={14} /> Repetir
+                          </button>
+                        )}
+                        {canCancel && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={async () => {
+                              if (!window.confirm('¿Querés cancelar esta reserva y liberar el horario?')) return;
+                              try {
+                                await api.cancelUserBooking(b.id);
+                                flash('Reserva cancelada y horario liberado.');
+                                loadAccount();
+                              } catch (err) {
+                                flash(err.message, 'err');
+                              }
+                            }}
+                          >
+                            <XCircle size={14} /> Cancelar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 2: RESERVA RÁPIDA EN 1 CLIC */}
+        {tab === 'quick-book' && (
+          <div className="panel-card">
+            <div style={{ marginBottom: '20px' }}>
+              <div className="eyebrow">Tus datos ya están precargados ({user.name} · {user.email})</div>
+              <h2 className="font-serif" style={{ margin: '4px 0 0', fontSize: '1.65rem', fontWeight: 400 }}>
+                Reserva rápida en 1 clic
+              </h2>
+            </div>
+
+            <form onSubmit={handleQuickBookSubmit}>
+              <div className="field">
+                <label className="eyebrow" style={{ marginBottom: '8px' }}>1. Seleccioná el espacio</label>
+                <div className="filter-tabs">
+                  {spaces.map((sp) => (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      className={`filter-tab ${quickSpace?.id === sp.id ? 'active' : ''}`}
+                      onClick={() => setQuickSpaceId(sp.id)}
+                    >
+                      {sp.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {quickSpace && (
+                <div className="quick-book-grid">
+                  <div>
+                    <div className="field-grid">
+                      <div className="field">
+                        <label>Modalidad</label>
+                        <select className="select" value={quickMode} onChange={(e) => setQuickMode(e.target.value)}>
+                          {quickSpace.price_hour > 0 && <option value="hourly">Por tiempo / horas ({currency}{quickSpace.price_hour}/h)</option>}
+                          {quickSpace.price_day > 0 && <option value="daily">Por días ({currency}{quickSpace.price_day}/día)</option>}
+                          {quickSpace.price_month > 0 && <option value="monthly">Por meses ({currency}{quickSpace.price_month}/mes)</option>}
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label>Fecha</label>
+                        <input
+                          type="date"
+                          className="input"
+                          min={todayIso()}
+                          value={quickDate}
+                          onChange={(e) => setQuickDate(e.target.value)}
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div className="field-grid">
+                      <div className="field">
+                        <label>Personas (máx. {quickSpace.capacity})</label>
+                        <input
+                          type="number"
+                          className="input"
+                          min={1}
+                          max={quickSpace.capacity}
+                          value={quickGuests}
+                          onChange={(e) => setQuickGuests(e.target.value)}
+                        />
+                      </div>
+                      {quickMode !== 'hourly' && (
+                        <div className="field">
+                          <label>{quickMode === 'daily' ? 'Cantidad de días' : 'Cantidad de meses'}</label>
+                          <input
+                            type="number"
+                            className="input"
+                            min={1}
+                            max={quickMode === 'daily' ? rules.maxDays : rules.maxMonths}
+                            value={quickUnits}
+                            onChange={(e) => setQuickUnits(Number(e.target.value) || 1)}
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="field">
+                      <label>Notas opcionales para recepción</label>
+                      <input
+                        className="input"
+                        placeholder="Ej. adaptador HDMI, café, etc."
+                        value={quickNotes}
+                        onChange={(e) => setQuickNotes(e.target.value)}
+                      />
+                    </div>
+
+                    <div style={{ padding: '16px', backgroundColor: 'var(--bg)', border: '1px solid var(--border)', marginTop: '12px' }}>
+                      <div className="eyebrow">Resumen de tu reserva</div>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 500, margin: '6px 0' }}>{quickSpace.name}</div>
+                      <div className="font-mono" style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>
+                        {quickDate} · {quickMode === 'hourly' ? `${quickStart} a ${fromMinutes(endMin)} (${formatDurationLabel(quickDuration)})` : `${quickUnits} ${quickMode === 'daily' ? 'día(s)' : 'mes(es)'}`}
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}>
+                        <strong className="font-mono" style={{ fontSize: '1.3rem' }}>{currency}{quickEstimatedTotal()}</strong>
+                        <button type="submit" className="btn btn-accent" disabled={submittingBook || (quickMode === 'hourly' && !activeSlot?.available)}>
+                          {submittingBook ? 'Confirmando...' : 'Confirmar en 1 clic'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Selector de duración y grilla horaria en tiempo real */}
+                  <div>
+                    {quickMode === 'hourly' ? (
+                      <>
+                        <label className="eyebrow" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <Clock size={13} /> 2. Cantidad de tiempo
+                        </label>
+                        <div className="duration-pills">
+                          {(rules.allowedDurationsMinutes || []).map((mins) => (
+                            <button
+                              key={mins}
+                              type="button"
+                              disabled={activeSlot && mins > maxFromSelected}
+                              className={`duration-pill ${Number(quickDuration) === mins ? 'active' : ''}`}
+                              onClick={() => setQuickDuration(mins)}
+                            >
+                              {formatDurationLabel(mins)}
+                            </button>
+                          ))}
+                        </div>
+
+                        <label className="eyebrow" style={{ display: 'block', marginBottom: '8px' }}>
+                          3. Horario de inicio en tiempo real ({quickStart} – {fromMinutes(endMin)})
+                        </label>
+                        <div className="slots-grid">
+                          {slots.map((slot) => {
+                            const sMin = toMinutes(slot.start);
+                            const isStart = slot.start === quickStart;
+                            const inRange = activeSlot?.available && sMin >= startMin && sMin < endMin;
+                            return (
+                              <button
+                                key={slot.start}
+                                type="button"
+                                disabled={!slot.available}
+                                className={`slot-btn ${isStart ? 'selected' : inRange ? 'in-range' : ''}`}
+                                onClick={() => setQuickStart(slot.start)}
+                              >
+                                {slot.start}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    ) : (
+                      <div style={{ padding: '24px', backgroundColor: 'var(--bg)', border: '1px solid var(--border)' }}>
+                        <div className="eyebrow">Disponibilidad de jornada</div>
+                        <p style={{ color: 'var(--ink-muted)', fontSize: '0.92rem' }}>
+                          Acceso completo durante el horario habilitado ({rules.openTime} a {rules.closeTime}) a partir del <strong>{quickDate}</strong>.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </form>
+          </div>
+        )}
+
+        {/* TAB 3: PERFIL */}
+        {tab === 'profile' && (
+          <div className="panel-card" style={{ maxWidth: '560px' }}>
+            <h2 className="font-serif" style={{ marginTop: 0, fontSize: '1.55rem', fontWeight: 400 }}>
+              Mis datos para reservas rápidas
+            </h2>
+            <p style={{ color: 'var(--ink-muted)', fontSize: '0.9rem', marginBottom: '20px' }}>
+              Estos datos se autocompletan cada vez que reservás desde el catálogo o desde el calendario en vivo.
+            </p>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  const res = await api.updateUserProfile(profileForm);
+                  if (res.token) setUserToken(res.token);
+                  setSavedUser(res.user);
+                  setProfileForm((p) => ({ ...p, currentPassword: '', newPassword: '' }));
+                  flash('Tus datos fueron actualizados.');
+                  loadAccount();
+                } catch (err) {
+                  flash(err.message, 'err');
+                }
+              }}
+            >
+              <div className="field">
+                <label>Nombre completo</label>
+                <input
+                  className="input"
+                  required
+                  value={profileForm.name}
+                  onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+                />
+              </div>
+              <div className="field-grid">
+                <div className="field">
+                  <label>Teléfono / WhatsApp</label>
+                  <input
+                    className="input"
+                    value={profileForm.phone}
+                    onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Empresa o estudio</label>
+                  <input
+                    className="input"
+                    value={profileForm.company_name}
+                    onChange={(e) => setProfileForm({ ...profileForm, company_name: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div style={{ borderTop: '1px solid var(--border)', marginTop: '12px', paddingTop: '16px' }}>
+                <div className="eyebrow" style={{ marginBottom: '10px' }}>Cambiar contraseña (opcional)</div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label>Contraseña actual</label>
+                    <input
+                      type="password"
+                      className="input"
+                      value={profileForm.currentPassword}
+                      onChange={(e) => setProfileForm({ ...profileForm, currentPassword: e.target.value })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Nueva contraseña</label>
+                    <input
+                      type="password"
+                      className="input"
+                      value={profileForm.newPassword}
+                      onChange={(e) => setProfileForm({ ...profileForm, newPassword: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <button type="submit" className="btn btn-primary btn-sm">
+                Guardar mis datos
+              </button>
+            </form>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

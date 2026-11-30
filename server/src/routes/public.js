@@ -1,5 +1,6 @@
 import express from 'express';
 import { db, getAllSettings } from '../db.js';
+import { optionalUser } from '../auth.js';
 import { broadcastEvent, eventsHandler } from '../realtime.js';
 
 const router = express.Router();
@@ -353,7 +354,7 @@ router.get('/spaces/:id/availability', (req, res) => {
 });
 
 /* ---------- Crear reserva con validación de duración configurable ---------- */
-router.post('/bookings', (req, res) => {
+router.post('/bookings', optionalUser, (req, res) => {
   const {
     space_id,
     plan_id,
@@ -488,16 +489,23 @@ router.post('/bookings', (req, res) => {
 
   const refCode = `CW-${Math.floor(1000 + Math.random() * 9000)}-${Date.now().toString().slice(-3)}`;
 
+  let resolvedUserId = req.user?.id || null;
+  if (!resolvedUserId && customer_email) {
+    const matchedUser = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(customer_email.trim().toLowerCase());
+    if (matchedUser) resolvedUserId = matchedUser.id;
+  }
+
   const info = db
     .prepare(
       `INSERT INTO bookings (
-        reference_code, space_id, plan_id, customer_name, customer_email, customer_phone,
+        reference_code, user_id, space_id, plan_id, customer_name, customer_email, customer_phone,
         company_name, booking_type, booking_date, end_date, start_time, end_time,
         duration_minutes, duration_units, guests, total_price, status, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
     )
     .run(
       refCode,
+      resolvedUserId,
       resolvedSpaceId,
       resolvedPlanId,
       customer_name.trim(),

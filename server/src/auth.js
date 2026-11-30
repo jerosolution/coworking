@@ -52,9 +52,30 @@ export function requireAdmin(req, res, next) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const decoded = verifyToken(token);
-  if (!decoded) {
-    return res.status(401).json({ error: 'Sesión expirada o no autorizada.' });
+  if (!decoded || decoded.role === 'user') {
+    return res.status(401).json({ error: 'Sesión de administrador expirada o no autorizada.' });
   }
   req.admin = decoded;
+  next();
+}
+
+export function requireUser(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const decoded = verifyToken(token);
+  if (!decoded || decoded.role !== 'user') {
+    return res.status(401).json({ error: 'Iniciá sesión en tu cuenta para continuar.' });
+  }
+  req.user = decoded;
+  next();
+}
+
+export function optionalUser(req, _res, next) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const decoded = verifyToken(token);
+  if (decoded && decoded.role === 'user') {
+    req.user = decoded;
+  }
   next();
 }

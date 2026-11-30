@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { X } from 'lucide-react';
-import { api, formatDurationLabel, subscribeRealtime } from '../api/client';
+import { UserCheck, X } from 'lucide-react';
+import { api, formatDurationLabel, getSavedUser, subscribeRealtime } from '../api/client';
 
 function todayIso() {
   return new Date().toISOString().slice(0, 10);
@@ -17,7 +17,8 @@ function fromMinutes(total) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-export default function SpaceDetailModal({ space, plan, initialSelection, currencySymbol, onClose, onBooked }) {
+export default function SpaceDetailModal({ space, plan, initialSelection, currencySymbol, onClose, onBooked, onOpenUser }) {
+  const savedUser = getSavedUser();
   const isPlanOnly = Boolean(plan && !space);
   const availableModes = [];
   if (space) {
@@ -37,10 +38,10 @@ export default function SpaceDetailModal({ space, plan, initialSelection, curren
   const [loadingSlots, setLoadingSlots] = useState(false);
 
   const [form, setForm] = useState({
-    customer_name: '',
-    customer_email: '',
-    customer_phone: '',
-    company_name: '',
+    customer_name: savedUser?.name || '',
+    customer_email: savedUser?.email || '',
+    customer_phone: savedUser?.phone || '',
+    company_name: savedUser?.company_name || '',
     guests: space ? Math.min(space.capacity, 1) : 1,
     notes: ''
   });
@@ -77,7 +78,6 @@ export default function SpaceDetailModal({ space, plan, initialSelection, curren
     loadAvailability();
   }, [loadAvailability]);
 
-  // Suscripción en tiempo real mientras el modal está abierto
   useEffect(() => {
     const unsub = subscribeRealtime((evt) => {
       if (evt.type === 'calendar_updated' || evt.type === 'settings_updated') {
@@ -151,9 +151,9 @@ export default function SpaceDetailModal({ space, plan, initialSelection, curren
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', marginBottom: '20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', marginBottom: '18px' }}>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '4px' }}>
               <span className="eyebrow">
                 {space ? `${space.floor_zone} · ${space.area_sqm} m² · Máx. ${space.capacity} pers.` : plan?.subtitle}
               </span>
@@ -161,7 +161,7 @@ export default function SpaceDetailModal({ space, plan, initialSelection, curren
                 <span className="live-pulse" /> Tiempo real
               </span>
             </div>
-            <h2 className="font-serif" style={{ margin: 0, fontSize: '1.9rem', fontWeight: 400 }}>{title}</h2>
+            <h2 className="font-serif" style={{ margin: 0, fontSize: '1.8rem', fontWeight: 400 }}>{title}</h2>
           </div>
           <button type="button" className="btn btn-outline btn-sm" onClick={onClose} aria-label="Cerrar">
             <X size={16} />
@@ -176,17 +176,31 @@ export default function SpaceDetailModal({ space, plan, initialSelection, curren
             </h3>
             <p style={{ color: 'var(--ink-muted)', margin: '0 0 18px' }}>
               Registramos tu reserva para el <strong>{createdBooking.booking_date}</strong>
-              {createdBooking.end_date && createdBooking.end_date !== createdBooking.booking_date ? ` al ${createdBooking.end_date}` : ''} ({createdBooking.start_time} a {createdBooking.end_time}). Enviamos el detalle a <strong>{createdBooking.customer_email}</strong>.
+              {createdBooking.end_date && createdBooking.end_date !== createdBooking.booking_date ? ` al ${createdBooking.end_date}` : ''} ({createdBooking.start_time} a {createdBooking.end_time}). Guardada también en tu historial asociado a <strong>{createdBooking.customer_email}</strong>.
             </p>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', borderTop: '1px solid var(--border)', paddingTop: '16px' }}>
               <span className="font-mono">Importe total: {currencySymbol}{createdBooking.total_price}</span>
-              <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
-                Volver al sitio
-              </button>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                {onOpenUser && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      onClose();
+                      onOpenUser();
+                    }}
+                  >
+                    Ver en Mi Cuenta
+                  </button>
+                )}
+                <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
+                  Cerrar
+                </button>
+              </div>
             </div>
           </div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: space ? '0.92fr 1.18fr' : '1fr', gap: '28px' }}>
+          <div className="modal-grid">
             {space && (
               <div>
                 <img
@@ -205,6 +219,42 @@ export default function SpaceDetailModal({ space, plan, initialSelection, curren
             )}
 
             <form onSubmit={handleSubmit}>
+              {savedUser ? (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 12px', backgroundColor: 'var(--ok-soft)', border: '1px solid #b7d7c4', marginBottom: '14px', fontSize: '0.82rem', color: 'var(--ok)' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    <UserCheck size={15} /> Datos precargados de <strong>{savedUser.name}</strong>
+                  </span>
+                  {onOpenUser && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenUser();
+                      }}
+                      style={{ background: 'none', border: 'none', textDecoration: 'underline', cursor: 'pointer', color: 'inherit', fontSize: '0.8rem' }}
+                    >
+                      Mi historial →
+                    </button>
+                  )}
+                </div>
+              ) : (
+                onOpenUser && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '9px 12px', backgroundColor: 'var(--bg-soft)', border: '1px solid var(--border)', marginBottom: '14px', fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
+                    <span>¿Querés reservar en 1 clic y guardar tu historial?</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenUser();
+                      }}
+                      style={{ background: 'none', border: 'none', textDecoration: 'underline', cursor: 'pointer', color: 'var(--accent)', fontWeight: 600 }}
+                    >
+                      Ingresar a Mi Cuenta
+                    </button>
+                  </div>
+                )
+              )}
+
               {error && <div className="alert alert-err">{error}</div>}
 
               {availableModes.length > 1 && (
@@ -243,7 +293,6 @@ export default function SpaceDetailModal({ space, plan, initialSelection, curren
                 </div>
               </div>
 
-              {/* Cantidad de tiempo configurable por el admin */}
               {space && bookingType === 'hourly' && (
                 <div>
                   <label className="eyebrow" style={{ display: 'block', marginBottom: '6px' }}>

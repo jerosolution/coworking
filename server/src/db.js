@@ -39,6 +39,16 @@ export function initDatabase() {
       created_at TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      phone TEXT NOT NULL DEFAULT '',
+      company_name TEXT NOT NULL DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS spaces (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       slug TEXT NOT NULL UNIQUE,
@@ -169,6 +179,7 @@ function runMigrations() {
   tryExec(`ALTER TABLE bookings ADD COLUMN end_date TEXT NOT NULL DEFAULT ''`);
   tryExec(`ALTER TABLE bookings ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60`);
   tryExec(`ALTER TABLE bookings ADD COLUMN duration_units INTEGER NOT NULL DEFAULT 1`);
+  tryExec(`ALTER TABLE bookings ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL`);
 
   // Actualizar nombre de marca por defecto a un nombre genérico si tenía el nombre de ejemplo anterior
   try {
@@ -204,6 +215,21 @@ function seedInitialData() {
       'admin@coworking.com',
       hashPassword('Coworking2026!')
     );
+  }
+
+  const userCount = db.prepare('SELECT COUNT(*) as total FROM users').get().total;
+  if (userCount === 0) {
+    const info = db
+      .prepare('INSERT INTO users (name, email, password_hash, phone, company_name) VALUES (?, ?, ?, ?, ?)')
+      .run('Valentina Sosa', 'cliente@coworking.com', hashPassword('Cliente2026!'), '+598 98 320 114', 'Estudio Ver');
+    try {
+      db.prepare('UPDATE bookings SET user_id = ?, customer_email = ? WHERE id = 1').run(
+        info.lastInsertRowid,
+        'cliente@coworking.com'
+      );
+    } catch {
+      // ignore if booking 1 does not exist
+    }
   }
 
   upsertSettingIfMissing('brand', {

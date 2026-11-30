@@ -2,11 +2,20 @@ import React, { useEffect, useState } from 'react';
 import { api, subscribeRealtime } from './api/client';
 import HomePage from './pages/HomePage';
 import AdminPage from './pages/AdminPage';
+import UserPage from './pages/UserPage';
+import MobileBottomNav from './components/MobileBottomNav';
+
+function resolveRouteFromHash() {
+  if (window.location.hash === '#/admin') return 'admin';
+  if (window.location.hash === '#/cuenta') return 'user';
+  return 'home';
+}
 
 export default function App() {
-  const [route, setRoute] = useState(() => (window.location.hash === '#/admin' ? 'admin' : 'home'));
+  const [route, setRoute] = useState(resolveRouteFromHash);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [deferredPrompt, setDeferredPrompt] = useState(null);
 
   async function loadBootstrap() {
     try {
@@ -26,23 +35,74 @@ export default function App() {
       }
     });
     const onHashChange = () => {
-      setRoute(window.location.hash === '#/admin' ? 'admin' : 'home');
+      setRoute(resolveRouteFromHash());
+    };
+    const onBeforeInstallPrompt = (e) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
     };
     window.addEventListener('hashchange', onHashChange);
+    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     return () => {
       unsub();
       window.removeEventListener('hashchange', onHashChange);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     };
   }, []);
 
-  function navigateTo(nextRoute) {
-    window.location.hash = nextRoute === 'admin' ? '#/admin' : '#top';
+  function navigateTo(nextRoute, anchor = '#top') {
+    if (nextRoute === 'admin') window.location.hash = '#/admin';
+    else if (nextRoute === 'user') window.location.hash = '#/cuenta';
+    else window.location.hash = anchor;
     setRoute(nextRoute);
-    window.scrollTo(0, 0);
+    if (anchor === '#top') window.scrollTo(0, 0);
   }
 
+  async function handleInstallPwa() {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    await deferredPrompt.userChoice.catch(() => {});
+    setDeferredPrompt(null);
+  }
+
+  const bottomNav = (
+    <MobileBottomNav
+      currentRoute={route}
+      onNavigateHome={() => navigateTo('home', '#espacios')}
+      onNavigateCalendar={() => {
+        navigateTo('home', '#calendario');
+        setTimeout(() => {
+          document.getElementById('calendario')?.scrollIntoView({ behavior: 'smooth' });
+        }, 80);
+      }}
+      onNavigateUser={() => navigateTo('user')}
+      onNavigateAdmin={() => navigateTo('admin')}
+      canInstallPwa={Boolean(deferredPrompt)}
+      onInstallPwa={handleInstallPwa}
+    />
+  );
+
   if (route === 'admin') {
-    return <AdminPage onExitAdmin={() => navigateTo('home')} onPublicRefresh={loadBootstrap} />;
+    return (
+      <>
+        <AdminPage onExitAdmin={() => navigateTo('home')} onPublicRefresh={loadBootstrap} />
+        {bottomNav}
+      </>
+    );
+  }
+
+  if (route === 'user') {
+    return (
+      <>
+        <UserPage
+          spaces={data?.spaces || []}
+          settings={data?.settings || {}}
+          onExitUser={() => navigateTo('home')}
+          onPublicRefresh={loadBootstrap}
+        />
+        {bottomNav}
+      </>
+    );
   }
 
   if (error) {
@@ -67,5 +127,17 @@ export default function App() {
     );
   }
 
-  return <HomePage data={data} onOpenAdmin={() => navigateTo('admin')} onRefresh={loadBootstrap} />;
+  return (
+    <>
+      <HomePage
+        data={data}
+        onOpenUser={() => navigateTo('user')}
+        onOpenAdmin={() => navigateTo('admin')}
+        onRefresh={loadBootstrap}
+        canInstallPwa={Boolean(deferredPrompt)}
+        onInstallPwa={handleInstallPwa}
+      />
+      {bottomNav}
+    </>
+  );
 }
