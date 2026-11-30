@@ -27,9 +27,54 @@ async function request(path, options = {}) {
   return data;
 }
 
+export function subscribeRealtime(onEvent) {
+  let es;
+  let retryTimer;
+  let closed = false;
+
+  function connect() {
+    if (closed) return;
+    es = new EventSource('/api/public/events');
+    es.onmessage = (evt) => {
+      try {
+        const parsed = JSON.parse(evt.data);
+        onEvent(parsed);
+      } catch {
+        // ignore malformed event
+      }
+    };
+    es.onerror = () => {
+      es.close();
+      if (!closed) {
+        retryTimer = setTimeout(connect, 2500);
+      }
+    };
+  }
+
+  connect();
+
+  return () => {
+    closed = true;
+    clearTimeout(retryTimer);
+    if (es) es.close();
+  };
+}
+
+export function formatDurationLabel(minutes) {
+  const m = Number(minutes) || 0;
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  if (rem === 0) return h === 1 ? '1 hora' : `${h} horas`;
+  return `${h}h ${rem}m`;
+}
+
 export const api = {
   getBootstrap: () => request('/api/public/bootstrap'),
-  getAvailability: (spaceId, date) => request(`/api/public/spaces/${spaceId}/availability?date=${encodeURIComponent(date)}`),
+  getSpaceCalendar: (spaceId, month) =>
+    request(`/api/public/spaces/${spaceId}/calendar?month=${encodeURIComponent(month)}`),
+  getAvailability: (spaceId, date) =>
+    request(`/api/public/spaces/${spaceId}/availability?date=${encodeURIComponent(date)}`),
   createBooking: (payload) => request('/api/public/bookings', { method: 'POST', body: JSON.stringify(payload) }),
   createInquiry: (payload) => request('/api/public/inquiries', { method: 'POST', body: JSON.stringify(payload) }),
 

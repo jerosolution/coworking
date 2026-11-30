@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api } from './api/client';
+import { api, subscribeRealtime } from './api/client';
 import HomePage from './pages/HomePage';
 import AdminPage from './pages/AdminPage';
 
@@ -20,11 +20,19 @@ export default function App() {
 
   useEffect(() => {
     loadBootstrap();
+    const unsub = subscribeRealtime((evt) => {
+      if (evt.type === 'settings_updated' || evt.type === 'calendar_updated') {
+        loadBootstrap();
+      }
+    });
     const onHashChange = () => {
       setRoute(window.location.hash === '#/admin' ? 'admin' : 'home');
     };
     window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    return () => {
+      unsub();
+      window.removeEventListener('hashchange', onHashChange);
+    };
   }, []);
 
   function navigateTo(nextRoute) {

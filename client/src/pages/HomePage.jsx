@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import Navbar from '../components/Navbar';
 import Hero from '../components/Hero';
 import SpaceCatalog from '../components/SpaceCatalog';
+import LiveCalendarSection from '../components/LiveCalendarSection';
 import PlansSection from '../components/PlansSection';
 import EditorialAbout from '../components/EditorialAbout';
 import AmenitiesSection from '../components/AmenitiesSection';
@@ -22,6 +23,7 @@ export default function HomePage({ data, onOpenAdmin, onRefresh }) {
 
   const [selectedSpace, setSelectedSpace] = useState(null);
   const [selectedPlan, setSelectedPlan] = useState(null);
+  const [initialSelection, setInitialSelection] = useState(null);
 
   return (
     <div data-theme={brand.themePreset || 'caliza'}>
@@ -36,6 +38,19 @@ export default function HomePage({ data, onOpenAdmin, onRefresh }) {
             currencySymbol={currencySymbol}
             onSelectSpace={(sp) => {
               setSelectedPlan(null);
+              setInitialSelection(null);
+              setSelectedSpace(sp);
+            }}
+          />
+        )}
+
+        {sections.showLiveCalendar !== false && (
+          <LiveCalendarSection
+            spaces={spaces}
+            currencySymbol={currencySymbol}
+            onStartBooking={(sp, selection) => {
+              setSelectedPlan(null);
+              setInitialSelection(selection);
               setSelectedSpace(sp);
             }}
           />
@@ -47,6 +62,7 @@ export default function HomePage({ data, onOpenAdmin, onRefresh }) {
             currencySymbol={currencySymbol}
             onSelectPlan={(pl) => {
               setSelectedSpace(null);
+              setInitialSelection(null);
               setSelectedPlan(pl);
             }}
           />
@@ -65,10 +81,12 @@ export default function HomePage({ data, onOpenAdmin, onRefresh }) {
         <SpaceDetailModal
           space={selectedSpace}
           plan={selectedPlan}
+          initialSelection={initialSelection}
           currencySymbol={currencySymbol}
           onClose={() => {
             setSelectedSpace(null);
             setSelectedPlan(null);
+            setInitialSelection(null);
           }}
           onBooked={onRefresh}
         />

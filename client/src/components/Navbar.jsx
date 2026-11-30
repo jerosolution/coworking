@@ -21,14 +21,15 @@ export default function Navbar({ brand, sections, onOpenAdmin }) {
           </a>
 
           <nav className="nav-links" aria-label="Navegación principal">
-            {sections.showSpaces && <a href="#espacios">Espacios</a>}
-            {sections.showPlans && <a href="#planes">Tarifas</a>}
-            {sections.showAbout && <a href="#arquitectura">El lugar</a>}
-            {sections.showFaqs && <a href="#preguntas">Consultas</a>}
+            {sections.showSpaces !== false && <a href="#espacios">Espacios</a>}
+            {sections.showLiveCalendar !== false && <a href="#calendario">Calendario en vivo</a>}
+            {sections.showPlans !== false && <a href="#planes">Tarifas</a>}
+            {sections.showAbout !== false && <a href="#arquitectura">El lugar</a>}
+            {sections.showFaqs !== false && <a href="#preguntas">Consultas</a>}
           </nav>
 
           <div className="nav-actions">
-            {sections.showTourForm && (
+            {sections.showTourForm !== false && (
               <a href="#visita" className="btn btn-outline btn-sm">
                 Agendar visita
               </a>

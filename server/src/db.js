@@ -137,7 +137,28 @@ export function initDatabase() {
     );
   `);
 
+  runMigrations();
   seedInitialData();
+}
+
+function tryExec(sql) {
+  try {
+    db.exec(sql);
+  } catch {
+    // Column already exists
+  }
+}
+
+function runMigrations() {
+  tryExec(`ALTER TABLE spaces ADD COLUMN min_duration_minutes INTEGER NOT NULL DEFAULT 0`);
+  tryExec(`ALTER TABLE spaces ADD COLUMN max_duration_minutes INTEGER NOT NULL DEFAULT 0`);
+  tryExec(`ALTER TABLE spaces ADD COLUMN slot_interval_minutes INTEGER NOT NULL DEFAULT 0`);
+  tryExec(`ALTER TABLE spaces ADD COLUMN custom_durations_json TEXT NOT NULL DEFAULT '[]'`);
+  tryExec(`ALTER TABLE spaces ADD COLUMN simultaneous_units INTEGER NOT NULL DEFAULT 1`);
+
+  tryExec(`ALTER TABLE bookings ADD COLUMN end_date TEXT NOT NULL DEFAULT ''`);
+  tryExec(`ALTER TABLE bookings ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60`);
+  tryExec(`ALTER TABLE bookings ADD COLUMN duration_units INTEGER NOT NULL DEFAULT 1`);
 }
 
 function upsertSettingIfMissing(key, value) {
@@ -203,12 +224,28 @@ function seedInitialData() {
 
   upsertSettingIfMissing('sections', {
     showSpaces: true,
+    showLiveCalendar: true,
     showPlans: true,
     showAbout: true,
     showAmenities: true,
     showTestimonials: true,
     showFaqs: true,
     showTourForm: true
+  });
+
+  upsertSettingIfMissing('bookingRules', {
+    openTime: '08:00',
+    closeTime: '20:00',
+    slotIntervalMinutes: 30,
+    minDurationMinutes: 60,
+    maxDurationMinutes: 480,
+    bufferMinutes: 0,
+    allowedDurationsMinutes: [30, 60, 90, 120, 180, 240, 360, 480],
+    minDays: 1,
+    maxDays: 20,
+    minMonths: 1,
+    maxMonths: 12,
+    openDays: [1, 2, 3, 4, 5, 6]
   });
 
   upsertSettingIfMissing('footer', {

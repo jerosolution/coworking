@@ -1,27 +1,39 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { api } from '../api/client';
+import { api, formatDurationLabel, subscribeRealtime } from '../api/client';
 
 function todayIso() {
   return new Date().toISOString().slice(0, 10);
 }
 
-export default function SpaceDetailModal({ space, plan, currencySymbol, onClose, onBooked }) {
+function toMinutes(hhmm) {
+  const [h, m] = String(hhmm || '00:00').split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function fromMinutes(total) {
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export default function SpaceDetailModal({ space, plan, initialSelection, currencySymbol, onClose, onBooked }) {
   const isPlanOnly = Boolean(plan && !space);
   const availableModes = [];
   if (space) {
-    if (space.price_hour > 0) availableModes.push({ id: 'hourly', label: `Por hora (${currencySymbol}${space.price_hour}/h)` });
-    if (space.price_day > 0) availableModes.push({ id: 'daily', label: `Jornada completa (${currencySymbol}${space.price_day}/día)` });
-    if (space.price_month > 0) availableModes.push({ id: 'monthly', label: `Mensual (${currencySymbol}${space.price_month}/mes)` });
+    if (space.price_hour > 0) availableModes.push({ id: 'hourly', label: `Por tiempo / horas (${currencySymbol}${space.price_hour}/h)` });
+    if (space.price_day > 0) availableModes.push({ id: 'daily', label: `Por días (${currencySymbol}${space.price_day}/día)` });
+    if (space.price_month > 0) availableModes.push({ id: 'monthly', label: `Por meses (${currencySymbol}${space.price_month}/mes)` });
   }
 
   const [bookingType, setBookingType] = useState(
-    isPlanOnly ? 'monthly' : (availableModes[0]?.id || 'daily')
+    initialSelection?.bookingType || (isPlanOnly ? 'monthly' : (availableModes[0]?.id || 'daily'))
   );
-  const [date, setDate] = useState(todayIso());
-  const [slots, setSlots] = useState([]);
-  const [selectedStart, setSelectedStart] = useState('09:00');
-  const [durationHours, setDurationHours] = useState(2);
+  const [date, setDate] = useState(initialSelection?.date || todayIso());
+  const [dayData, setDayData] = useState(null);
+  const [selectedStart, setSelectedStart] = useState(initialSelection?.startTime || '09:00');
+  const [durationMinutes, setDurationMinutes] = useState(initialSelection?.durationMinutes || 120);
+  const [durationUnits, setDurationUnits] = useState(1);
   const [loadingSlots, setLoadingSlots] = useState(false);
 
   const [form, setForm] = useState({
@@ -37,40 +49,71 @@ export default function SpaceDetailModal({ space, plan, currencySymbol, onClose,
   const [error, setError] = useState('');
   const [createdBooking, setCreatedBooking] = useState(null);
 
-  useEffect(() => {
-    if (!space || bookingType === 'monthly') return;
-    let active = true;
+  const loadAvailability = useCallback(() => {
+    if (!space) return;
     setLoadingSlots(true);
     api
       .getAvailability(space.id, date)
       .then((res) => {
-        if (!active) return;
-        setSlots(res.slots || []);
-        const firstFree = (res.slots || []).find((s) => s.available);
-        if (firstFree) setSelectedStart(firstFree.start);
+        setDayData(res);
+        const allowed = res.rules?.allowedDurationsMinutes || [60];
+        setDurationMinutes((prev) => (allowed.includes(prev) ? prev : allowed[0] || 60));
+        setSelectedStart((prev) => {
+          const ok = (res.slots || []).find((s) => s.start === prev && s.available);
+          if (ok) return prev;
+          const firstFree = (res.slots || []).find((s) => s.available);
+          return firstFree ? firstFree.start : prev;
+        });
       })
       .catch(() => {
-        if (active) setSlots([]);
+        setDayData(null);
       })
       .finally(() => {
-        if (active) setLoadingSlots(false);
+        setLoadingSlots(false);
       });
-    return () => {
-      active = false;
-    };
-  }, [space, date, bookingType]);
+  }, [space, date]);
 
-  function computeEndTime(start, hours) {
-    const h = Number(start.split(':')[0]) + Number(hours);
-    return `${String(Math.min(20, h)).padStart(2, '0')}:00`;
+  useEffect(() => {
+    loadAvailability();
+  }, [loadAvailability]);
+
+  // Suscripción en tiempo real mientras el modal está abierto
+  useEffect(() => {
+    const unsub = subscribeRealtime((evt) => {
+      if (evt.type === 'calendar_updated' || evt.type === 'settings_updated') {
+        loadAvailability();
+      }
+    });
+    return unsub;
+  }, [loadAvailability]);
+
+  const rules = dayData?.rules || {
+    openTime: '08:00',
+    closeTime: '20:00',
+    slotIntervalMinutes: 30,
+    minDurationMinutes: 60,
+    maxDurationMinutes: 480,
+    allowedDurationsMinutes: [60, 120, 180, 240],
+    minDays: 1,
+    maxDays: 20,
+    minMonths: 1,
+    maxMonths: 12
+  };
+
+  const slots = dayData?.slots || [];
+  const activeSlot = slots.find((s) => s.start === selectedStart);
+  const maxFromSelected = activeSlot?.maxDurationMinutes || rules.maxDurationMinutes;
+
+  function computeEndTime(start, mins) {
+    return fromMinutes(toMinutes(start) + Number(mins));
   }
 
   function estimatedTotal() {
-    if (isPlanOnly) return plan.price;
+    if (isPlanOnly) return Number(((plan.price || 0) * durationUnits).toFixed(2));
     if (!space) return 0;
-    if (bookingType === 'hourly') return (space.price_hour || 0) * durationHours;
-    if (bookingType === 'daily') return space.price_day || 0;
-    return space.price_month || 0;
+    if (bookingType === 'hourly') return Number(((space.price_hour || 0) * (durationMinutes / 60)).toFixed(2));
+    if (bookingType === 'daily') return Number(((space.price_day || 0) * durationUnits).toFixed(2));
+    return Number(((space.price_month || 0) * durationUnits).toFixed(2));
   }
 
   async function handleSubmit(e) {
@@ -85,8 +128,10 @@ export default function SpaceDetailModal({ space, plan, currencySymbol, onClose,
         guests: Number(form.guests) || 1,
         booking_type: bookingType,
         booking_date: date,
-        start_time: bookingType === 'hourly' ? selectedStart : '08:00',
-        end_time: bookingType === 'hourly' ? computeEndTime(selectedStart, durationHours) : '20:00'
+        start_time: bookingType === 'hourly' ? selectedStart : rules.openTime,
+        end_time: bookingType === 'hourly' ? computeEndTime(selectedStart, durationMinutes) : rules.closeTime,
+        duration_minutes: bookingType === 'hourly' ? Number(durationMinutes) : 60,
+        duration_units: bookingType === 'hourly' ? 1 : Number(durationUnits) || 1
       };
       const res = await api.createBooking(payload);
       setCreatedBooking(res.booking);
@@ -100,14 +145,23 @@ export default function SpaceDetailModal({ space, plan, currencySymbol, onClose,
 
   const title = space ? space.name : `Solicitud · ${plan?.name}`;
   const cover = space?.images?.[0] || '/images/hero-lounge.jpg';
+  const startMin = toMinutes(selectedStart);
+  const endMin = startMin + Number(durationMinutes);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', marginBottom: '20px' }}>
           <div>
-            <div className="eyebrow">{space ? `${space.floor_zone} · ${space.area_sqm} m² · Máx. ${space.capacity} pers.` : plan?.subtitle}</div>
-            <h2 className="font-serif" style={{ margin: '6px 0 0', fontSize: '1.9rem', fontWeight: 400 }}>{title}</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
+              <span className="eyebrow">
+                {space ? `${space.floor_zone} · ${space.area_sqm} m² · Máx. ${space.capacity} pers.` : plan?.subtitle}
+              </span>
+              <span className="live-badge" style={{ padding: '2px 8px' }}>
+                <span className="live-pulse" /> Tiempo real
+              </span>
+            </div>
+            <h2 className="font-serif" style={{ margin: 0, fontSize: '1.9rem', fontWeight: 400 }}>{title}</h2>
           </div>
           <button type="button" className="btn btn-outline btn-sm" onClick={onClose} aria-label="Cerrar">
             <X size={16} />
@@ -116,22 +170,23 @@ export default function SpaceDetailModal({ space, plan, currencySymbol, onClose,
 
         {createdBooking ? (
           <div className="panel-card" style={{ backgroundColor: 'var(--bg)' }}>
-            <div className="badge badge-ok" style={{ marginBottom: '12px' }}>Reserva registrada</div>
+            <div className="badge badge-ok" style={{ marginBottom: '12px' }}>Reserva confirmada en el calendario</div>
             <h3 className="font-serif" style={{ fontSize: '1.5rem', margin: '0 0 8px' }}>
               Código de referencia: <span className="font-mono">{createdBooking.reference_code}</span>
             </h3>
             <p style={{ color: 'var(--ink-muted)', margin: '0 0 18px' }}>
-              Recibimos tu solicitud para el <strong>{createdBooking.booking_date}</strong> ({createdBooking.start_time} a {createdBooking.end_time}). Nuestro equipo confirmará el acceso a <strong>{createdBooking.customer_email}</strong>.
+              Registramos tu reserva para el <strong>{createdBooking.booking_date}</strong>
+              {createdBooking.end_date && createdBooking.end_date !== createdBooking.booking_date ? ` al ${createdBooking.end_date}` : ''} ({createdBooking.start_time} a {createdBooking.end_time}). Enviamos el detalle a <strong>{createdBooking.customer_email}</strong>.
             </p>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: '16px' }}>
-              <span className="font-mono">Importe estimado: {currencySymbol}{createdBooking.total_price}</span>
+              <span className="font-mono">Importe total: {currencySymbol}{createdBooking.total_price}</span>
               <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
                 Volver al sitio
               </button>
             </div>
           </div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: space ? '1fr 1.15fr' : '1fr', gap: '28px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: space ? '0.92fr 1.18fr' : '1fr', gap: '28px' }}>
             {space && (
               <div>
                 <img
@@ -165,7 +220,7 @@ export default function SpaceDetailModal({ space, plan, currencySymbol, onClose,
 
               <div className="field-grid">
                 <div className="field">
-                  <label>{bookingType === 'monthly' ? 'Fecha de inicio deseada' : 'Fecha de reserva'}</label>
+                  <label>{bookingType === 'hourly' ? 'Fecha de reserva' : 'Fecha de inicio'}</label>
                   <input
                     type="date"
                     className="input"
@@ -188,40 +243,95 @@ export default function SpaceDetailModal({ space, plan, currencySymbol, onClose,
                 </div>
               </div>
 
+              {/* Cantidad de tiempo configurable por el admin */}
               {space && bookingType === 'hourly' && (
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <label className="eyebrow">Horario de inicio</label>
-                    <select
-                      className="select"
-                      style={{ width: 'auto', padding: '4px 10px' }}
-                      value={durationHours}
-                      onChange={(e) => setDurationHours(Number(e.target.value))}
-                    >
-                      {[1, 2, 3, 4, 6, 8].map((h) => (
-                        <option key={h} value={h}>{h} {h === 1 ? 'hora' : 'horas'}</option>
-                      ))}
-                    </select>
+                  <label className="eyebrow" style={{ display: 'block', marginBottom: '6px' }}>
+                    Cantidad de tiempo ({formatDurationLabel(durationMinutes)})
+                  </label>
+                  <div className="duration-pills">
+                    {(rules.allowedDurationsMinutes || []).map((mins) => {
+                      const disabled = activeSlot && mins > maxFromSelected;
+                      return (
+                        <button
+                          key={mins}
+                          type="button"
+                          disabled={disabled}
+                          className={`duration-pill ${Number(durationMinutes) === mins ? 'active' : ''}`}
+                          onClick={() => setDurationMinutes(mins)}
+                        >
+                          {formatDurationLabel(mins)}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <label className="eyebrow">
+                      Horario en tiempo real ({selectedStart} – {computeEndTime(selectedStart, durationMinutes)})
+                    </label>
+                    <span className="font-mono" style={{ fontSize: '0.75rem', color: 'var(--ink-muted)' }}>
+                      Intervalos de {rules.slotIntervalMinutes}m
+                    </span>
                   </div>
 
                   {loadingSlots ? (
-                    <p style={{ fontSize: '0.85rem', color: 'var(--ink-muted)' }}>Consultando disponibilidad...</p>
+                    <p style={{ fontSize: '0.85rem', color: 'var(--ink-muted)' }}>Sincronizando calendario...</p>
+                  ) : !dayData?.isDayOpen ? (
+                    <div className="alert alert-err">Cerrado en esta fecha. Elegí otro día.</div>
                   ) : (
                     <div className="slots-grid">
-                      {slots.map((slot) => (
-                        <button
-                          key={slot.start}
-                          type="button"
-                          disabled={!slot.available}
-                          className={`slot-btn ${selectedStart === slot.start ? 'selected' : ''}`}
-                          onClick={() => setSelectedStart(slot.start)}
-                          title={slot.reason || 'Disponible'}
-                        >
-                          {slot.start}
-                        </button>
-                      ))}
+                      {slots.map((slot) => {
+                        const sMin = toMinutes(slot.start);
+                        const isStart = selectedStart === slot.start;
+                        const inRange = activeSlot?.available && sMin >= startMin && sMin < endMin;
+                        return (
+                          <button
+                            key={slot.start}
+                            type="button"
+                            disabled={!slot.available}
+                            className={`slot-btn ${isStart ? 'selected' : inRange ? 'in-range' : ''}`}
+                            onClick={() => setSelectedStart(slot.start)}
+                            title={slot.reason || `Disponible (máx. ${formatDurationLabel(slot.maxDurationMinutes)})`}
+                          >
+                            {slot.start}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
+                </div>
+              )}
+
+              {bookingType === 'daily' && (
+                <div className="field">
+                  <label>
+                    Cantidad de días ({rules.minDays} a {rules.maxDays} días habilitados por administración)
+                  </label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={rules.minDays}
+                    max={rules.maxDays}
+                    value={durationUnits}
+                    onChange={(e) => setDurationUnits(Math.max(rules.minDays, Math.min(rules.maxDays, Number(e.target.value) || 1)))}
+                  />
+                </div>
+              )}
+
+              {bookingType === 'monthly' && (
+                <div className="field">
+                  <label>
+                    Cantidad de meses ({rules.minMonths} a {rules.maxMonths} meses habilitados por administración)
+                  </label>
+                  <input
+                    type="number"
+                    className="input"
+                    min={rules.minMonths}
+                    max={rules.maxMonths}
+                    value={durationUnits}
+                    onChange={(e) => setDurationUnits(Math.max(rules.minMonths, Math.min(rules.maxMonths, Number(e.target.value) || 1)))}
+                  />
                 </div>
               )}
 
@@ -282,13 +392,13 @@ export default function SpaceDetailModal({ space, plan, currencySymbol, onClose,
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: '16px', marginTop: '8px' }}>
                 <div>
-                  <span className="eyebrow" style={{ display: 'block' }}>Total estimado</span>
+                  <span className="eyebrow" style={{ display: 'block' }}>Total calculado</span>
                   <strong className="font-mono" style={{ fontSize: '1.3rem' }}>
                     {currencySymbol}{estimatedTotal()}
                   </strong>
                 </div>
                 <button type="submit" className="btn btn-accent" disabled={submitting}>
-                  {submitting ? 'Enviando...' : 'Confirmar solicitud'}
+                  {submitting ? 'Confirmando...' : 'Confirmar reserva'}
                 </button>
               </div>
             </form>

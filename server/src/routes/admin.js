@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import multer from 'multer';
 import { db, getAllSettings } from '../db.js';
 import { hashPassword, requireAdmin, signToken, verifyPassword } from '../auth.js';
+import { broadcastEvent } from '../realtime.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadsDir = path.resolve(__dirname, '../../uploads');
@@ -37,12 +38,14 @@ const upload = multer({
 const router = express.Router();
 
 function slugify(text) {
-  return String(text || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '') || `espacio-${Date.now()}`;
+  return (
+    String(text || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || `espacio-${Date.now()}`
+  );
 }
 
 function safeJson(raw, fallback) {
@@ -51,6 +54,17 @@ function safeJson(raw, fallback) {
   } catch {
     return fallback;
   }
+}
+
+function parseSpaceRow(r) {
+  return {
+    ...r,
+    amenities: safeJson(r.amenities_json, []),
+    images: safeJson(r.images_json, []),
+    custom_durations: safeJson(r.custom_durations_json, []),
+    is_featured: Boolean(r.is_featured),
+    is_active: Boolean(r.is_active)
+  };
 }
 
 /* ---------- Autenticación ---------- */
@@ -114,13 +128,7 @@ router.get('/dashboard', (_req, res) => {
   const spaces = db
     .prepare('SELECT * FROM spaces ORDER BY sort_order ASC, id ASC')
     .all()
-    .map((r) => ({
-      ...r,
-      amenities: safeJson(r.amenities_json, []),
-      images: safeJson(r.images_json, []),
-      is_featured: Boolean(r.is_featured),
-      is_active: Boolean(r.is_active)
-    }));
+    .map(parseSpaceRow);
 
   const plans = db
     .prepare('SELECT * FROM plans ORDER BY sort_order ASC, id ASC')
@@ -190,10 +198,10 @@ router.post('/upload', upload.single('image'), (req, res) => {
   res.status(201).json({ url: `/uploads/${req.file.filename}` });
 });
 
-/* ---------- Configuración CMS ---------- */
+/* ---------- Configuración CMS y Reglas de Tiempo ---------- */
 
 router.put('/settings/:key', (req, res) => {
-  const allowed = ['brand', 'hero', 'about', 'sections', 'footer'];
+  const allowed = ['brand', 'hero', 'about', 'sections', 'footer', 'bookingRules'];
   const { key } = req.params;
   if (!allowed.includes(key)) {
     return res.status(400).json({ error: 'Clave de configuración inválida.' });
@@ -203,6 +211,11 @@ router.put('/settings/:key', (req, res) => {
      VALUES (?, ?, datetime('now'))
      ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = datetime('now')`
   ).run(key, JSON.stringify(req.body || {}));
+
+  broadcastEvent('settings_updated', { key });
+  if (key === 'bookingRules') {
+    broadcastEvent('calendar_updated', { action: 'rules_updated' });
+  }
 
   res.json({ key, value: req.body });
 });
@@ -222,8 +235,10 @@ router.post('/spaces', (req, res) => {
       `INSERT INTO spaces (
         slug, name, category, short_description, description,
         capacity, area_sqm, floor_zone, price_hour, price_day, price_month,
-        booking_mode, amenities_json, images_json, is_featured, is_active, sort_order
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        booking_mode, amenities_json, images_json,
+        min_duration_minutes, max_duration_minutes, slot_interval_minutes, custom_durations_json, simultaneous_units,
+        is_featured, is_active, sort_order
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       slug,
@@ -240,19 +255,19 @@ router.post('/spaces', (req, res) => {
       b.booking_mode || 'hybrid',
       JSON.stringify(Array.isArray(b.amenities) ? b.amenities : []),
       JSON.stringify(Array.isArray(b.images) ? b.images : []),
+      Number(b.min_duration_minutes) || 0,
+      Number(b.max_duration_minutes) || 0,
+      Number(b.slot_interval_minutes) || 0,
+      JSON.stringify(Array.isArray(b.custom_durations) ? b.custom_durations.map(Number).filter(Boolean) : []),
+      Math.max(1, Number(b.simultaneous_units) || 1),
       b.is_featured ? 1 : 0,
       b.is_active === false ? 0 : 1,
       Number(b.sort_order) || 0
     );
 
   const row = db.prepare('SELECT * FROM spaces WHERE id = ?').get(info.lastInsertRowid);
-  res.status(201).json({
-    ...row,
-    amenities: safeJson(row.amenities_json, []),
-    images: safeJson(row.images_json, []),
-    is_featured: Boolean(row.is_featured),
-    is_active: Boolean(row.is_active)
-  });
+  broadcastEvent('calendar_updated', { action: 'space_created', spaceId: row.id });
+  res.status(201).json(parseSpaceRow(row));
 });
 
 router.put('/spaces/:id', (req, res) => {
@@ -266,7 +281,9 @@ router.put('/spaces/:id', (req, res) => {
       name = ?, category = ?, short_description = ?, description = ?,
       capacity = ?, area_sqm = ?, floor_zone = ?,
       price_hour = ?, price_day = ?, price_month = ?, booking_mode = ?,
-      amenities_json = ?, images_json = ?, is_featured = ?, is_active = ?, sort_order = ?
+      amenities_json = ?, images_json = ?,
+      min_duration_minutes = ?, max_duration_minutes = ?, slot_interval_minutes = ?, custom_durations_json = ?, simultaneous_units = ?,
+      is_featured = ?, is_active = ?, sort_order = ?
     WHERE id = ?`
   ).run(
     b.name?.trim() || existing.name,
@@ -282,6 +299,15 @@ router.put('/spaces/:id', (req, res) => {
     b.booking_mode ?? existing.booking_mode,
     JSON.stringify(Array.isArray(b.amenities) ? b.amenities : safeJson(existing.amenities_json, [])),
     JSON.stringify(Array.isArray(b.images) ? b.images : safeJson(existing.images_json, [])),
+    Number(b.min_duration_minutes ?? existing.min_duration_minutes ?? 0),
+    Number(b.max_duration_minutes ?? existing.max_duration_minutes ?? 0),
+    Number(b.slot_interval_minutes ?? existing.slot_interval_minutes ?? 0),
+    JSON.stringify(
+      Array.isArray(b.custom_durations)
+        ? b.custom_durations.map(Number).filter(Boolean)
+        : safeJson(existing.custom_durations_json, [])
+    ),
+    Math.max(1, Number(b.simultaneous_units ?? existing.simultaneous_units ?? 1)),
     b.is_featured !== undefined ? (b.is_featured ? 1 : 0) : existing.is_featured,
     b.is_active !== undefined ? (b.is_active ? 1 : 0) : existing.is_active,
     Number(b.sort_order ?? existing.sort_order),
@@ -289,17 +315,14 @@ router.put('/spaces/:id', (req, res) => {
   );
 
   const row = db.prepare('SELECT * FROM spaces WHERE id = ?').get(id);
-  res.json({
-    ...row,
-    amenities: safeJson(row.amenities_json, []),
-    images: safeJson(row.images_json, []),
-    is_featured: Boolean(row.is_featured),
-    is_active: Boolean(row.is_active)
-  });
+  broadcastEvent('calendar_updated', { action: 'space_updated', spaceId: id });
+  res.json(parseSpaceRow(row));
 });
 
 router.delete('/spaces/:id', (req, res) => {
-  db.prepare('DELETE FROM spaces WHERE id = ?').run(Number(req.params.id));
+  const id = Number(req.params.id);
+  db.prepare('DELETE FROM spaces WHERE id = ?').run(id);
+  broadcastEvent('calendar_updated', { action: 'space_deleted', spaceId: id });
   res.json({ deleted: true });
 });
 
@@ -327,6 +350,7 @@ router.post('/plans', (req, res) => {
     );
 
   const row = db.prepare('SELECT * FROM plans WHERE id = ?').get(info.lastInsertRowid);
+  broadcastEvent('settings_updated', { key: 'plans' });
   res.status(201).json({ ...row, features: safeJson(row.features_json, []), is_highlighted: Boolean(row.is_highlighted), is_active: Boolean(row.is_active) });
 });
 
@@ -353,11 +377,13 @@ router.put('/plans/:id', (req, res) => {
   );
 
   const row = db.prepare('SELECT * FROM plans WHERE id = ?').get(id);
+  broadcastEvent('settings_updated', { key: 'plans' });
   res.json({ ...row, features: safeJson(row.features_json, []), is_highlighted: Boolean(row.is_highlighted), is_active: Boolean(row.is_active) });
 });
 
 router.delete('/plans/:id', (req, res) => {
   db.prepare('DELETE FROM plans WHERE id = ?').run(Number(req.params.id));
+  broadcastEvent('settings_updated', { key: 'plans' });
   res.json({ deleted: true });
 });
 
@@ -369,6 +395,7 @@ router.post('/amenities', (req, res) => {
   const info = db
     .prepare('INSERT INTO amenities (title, description, category, sort_order, is_active) VALUES (?, ?, ?, ?, ?)')
     .run(title.trim(), description, category, Number(sort_order) || 0, is_active ? 1 : 0);
+  broadcastEvent('settings_updated', { key: 'amenities' });
   res.status(201).json(db.prepare('SELECT * FROM amenities WHERE id = ?').get(info.lastInsertRowid));
 });
 
@@ -385,11 +412,13 @@ router.put('/amenities/:id', (req, res) => {
     is_active !== undefined ? (is_active ? 1 : 0) : ex.is_active,
     id
   );
+  broadcastEvent('settings_updated', { key: 'amenities' });
   res.json(db.prepare('SELECT * FROM amenities WHERE id = ?').get(id));
 });
 
 router.delete('/amenities/:id', (req, res) => {
   db.prepare('DELETE FROM amenities WHERE id = ?').run(Number(req.params.id));
+  broadcastEvent('settings_updated', { key: 'amenities' });
   res.json({ deleted: true });
 });
 
@@ -399,6 +428,7 @@ router.post('/testimonials', (req, res) => {
   const info = db
     .prepare('INSERT INTO testimonials (author_name, author_role, company, quote, sort_order, is_active) VALUES (?, ?, ?, ?, ?, ?)')
     .run(author_name.trim(), author_role, company, quote.trim(), Number(sort_order) || 0, is_active ? 1 : 0);
+  broadcastEvent('settings_updated', { key: 'testimonials' });
   res.status(201).json(db.prepare('SELECT * FROM testimonials WHERE id = ?').get(info.lastInsertRowid));
 });
 
@@ -418,11 +448,13 @@ router.put('/testimonials/:id', (req, res) => {
     is_active !== undefined ? (is_active ? 1 : 0) : ex.is_active,
     id
   );
+  broadcastEvent('settings_updated', { key: 'testimonials' });
   res.json(db.prepare('SELECT * FROM testimonials WHERE id = ?').get(id));
 });
 
 router.delete('/testimonials/:id', (req, res) => {
   db.prepare('DELETE FROM testimonials WHERE id = ?').run(Number(req.params.id));
+  broadcastEvent('settings_updated', { key: 'testimonials' });
   res.json({ deleted: true });
 });
 
@@ -432,6 +464,7 @@ router.post('/faqs', (req, res) => {
   const info = db
     .prepare('INSERT INTO faqs (question, answer, sort_order, is_active) VALUES (?, ?, ?, ?)')
     .run(question.trim(), answer.trim(), Number(sort_order) || 0, is_active ? 1 : 0);
+  broadcastEvent('settings_updated', { key: 'faqs' });
   res.status(201).json(db.prepare('SELECT * FROM faqs WHERE id = ?').get(info.lastInsertRowid));
 });
 
@@ -447,15 +480,17 @@ router.put('/faqs/:id', (req, res) => {
     is_active !== undefined ? (is_active ? 1 : 0) : ex.is_active,
     id
   );
+  broadcastEvent('settings_updated', { key: 'faqs' });
   res.json(db.prepare('SELECT * FROM faqs WHERE id = ?').get(id));
 });
 
 router.delete('/faqs/:id', (req, res) => {
   db.prepare('DELETE FROM faqs WHERE id = ?').run(Number(req.params.id));
+  broadcastEvent('settings_updated', { key: 'faqs' });
   res.json({ deleted: true });
 });
 
-/* ---------- Reservas y Bloqueos ---------- */
+/* ---------- Reservas y Bloqueos (con broadcast en tiempo real) ---------- */
 
 router.post('/bookings', (req, res) => {
   const b = req.body || {};
@@ -467,8 +502,9 @@ router.post('/bookings', (req, res) => {
     .prepare(
       `INSERT INTO bookings (
         reference_code, space_id, plan_id, customer_name, customer_email, customer_phone,
-        company_name, booking_type, booking_date, start_time, end_time, guests, total_price, status, notes, admin_notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        company_name, booking_type, booking_date, end_date, start_time, end_time,
+        duration_minutes, duration_units, guests, total_price, status, notes, admin_notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       refCode,
@@ -480,8 +516,11 @@ router.post('/bookings', (req, res) => {
       b.company_name || '',
       b.booking_type || 'daily',
       b.booking_date,
+      b.end_date || b.booking_date,
       b.start_time || '09:00',
       b.end_time || '18:00',
+      Number(b.duration_minutes) || 60,
+      Number(b.duration_units) || 1,
       Number(b.guests) || 1,
       Number(b.total_price) || 0,
       b.status || 'confirmed',
@@ -489,7 +528,9 @@ router.post('/bookings', (req, res) => {
       b.admin_notes || ''
     );
 
-  res.status(201).json(db.prepare('SELECT * FROM bookings WHERE id = ?').get(info.lastInsertRowid));
+  const created = db.prepare('SELECT * FROM bookings WHERE id = ?').get(info.lastInsertRowid);
+  broadcastEvent('calendar_updated', { action: 'admin_booking_created', spaceId: created.space_id, date: created.booking_date });
+  res.status(201).json(created);
 });
 
 router.patch('/bookings/:id', (req, res) => {
@@ -510,11 +551,16 @@ router.patch('/bookings/:id', (req, res) => {
     id
   );
 
-  res.json(db.prepare('SELECT * FROM bookings WHERE id = ?').get(id));
+  const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+  broadcastEvent('calendar_updated', { action: 'booking_updated', spaceId: updated.space_id, date: updated.booking_date });
+  res.json(updated);
 });
 
 router.delete('/bookings/:id', (req, res) => {
-  db.prepare('DELETE FROM bookings WHERE id = ?').run(Number(req.params.id));
+  const id = Number(req.params.id);
+  const ex = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+  db.prepare('DELETE FROM bookings WHERE id = ?').run(id);
+  broadcastEvent('calendar_updated', { action: 'booking_deleted', spaceId: ex?.space_id, date: ex?.booking_date });
   res.json({ deleted: true });
 });
 
@@ -526,11 +572,16 @@ router.post('/blocked-slots', (req, res) => {
   const info = db
     .prepare('INSERT INTO blocked_slots (space_id, block_date, start_time, end_time, reason) VALUES (?, ?, ?, ?, ?)')
     .run(Number(space_id), block_date, start_time, end_time, reason);
-  res.status(201).json(db.prepare('SELECT * FROM blocked_slots WHERE id = ?').get(info.lastInsertRowid));
+  const created = db.prepare('SELECT * FROM blocked_slots WHERE id = ?').get(info.lastInsertRowid);
+  broadcastEvent('calendar_updated', { action: 'slot_blocked', spaceId: Number(space_id), date: block_date });
+  res.status(201).json(created);
 });
 
 router.delete('/blocked-slots/:id', (req, res) => {
-  db.prepare('DELETE FROM blocked_slots WHERE id = ?').run(Number(req.params.id));
+  const id = Number(req.params.id);
+  const ex = db.prepare('SELECT * FROM blocked_slots WHERE id = ?').get(id);
+  db.prepare('DELETE FROM blocked_slots WHERE id = ?').run(id);
+  broadcastEvent('calendar_updated', { action: 'slot_unblocked', spaceId: ex?.space_id, date: ex?.block_date });
   res.json({ deleted: true });
 });
 
