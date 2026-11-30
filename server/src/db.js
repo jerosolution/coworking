@@ -1,0 +1,459 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { hashPassword } from './auth.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const dataDir = path.resolve(__dirname, '../data');
+fs.mkdirSync(dataDir, { recursive: true });
+
+const dbPath = path.join(dataDir, 'coworking.db');
+export const db = new DatabaseSync(dbPath);
+
+db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA foreign_keys = ON;');
+
+export function initDatabase() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS site_settings (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL,
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS admins (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS spaces (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      short_description TEXT NOT NULL,
+      description TEXT NOT NULL,
+      capacity INTEGER NOT NULL DEFAULT 1,
+      area_sqm INTEGER NOT NULL DEFAULT 12,
+      floor_zone TEXT NOT NULL DEFAULT 'Planta 1',
+      price_hour REAL NOT NULL DEFAULT 0,
+      price_day REAL NOT NULL DEFAULT 0,
+      price_month REAL NOT NULL DEFAULT 0,
+      booking_mode TEXT NOT NULL DEFAULT 'hybrid',
+      amenities_json TEXT NOT NULL DEFAULT '[]',
+      images_json TEXT NOT NULL DEFAULT '[]',
+      is_featured INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS plans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      subtitle TEXT NOT NULL,
+      price REAL NOT NULL,
+      billing_period TEXT NOT NULL,
+      description TEXT NOT NULL,
+      features_json TEXT NOT NULL DEFAULT '[]',
+      is_highlighted INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS amenities (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Infraestructura',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS testimonials (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      author_name TEXT NOT NULL,
+      author_role TEXT NOT NULL,
+      company TEXT NOT NULL,
+      quote TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS faqs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      question TEXT NOT NULL,
+      answer TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS bookings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reference_code TEXT NOT NULL UNIQUE,
+      space_id INTEGER REFERENCES spaces(id) ON DELETE SET NULL,
+      plan_id INTEGER REFERENCES plans(id) ON DELETE SET NULL,
+      customer_name TEXT NOT NULL,
+      customer_email TEXT NOT NULL,
+      customer_phone TEXT NOT NULL DEFAULT '',
+      company_name TEXT NOT NULL DEFAULT '',
+      booking_type TEXT NOT NULL DEFAULT 'daily',
+      booking_date TEXT NOT NULL,
+      start_time TEXT NOT NULL DEFAULT '09:00',
+      end_time TEXT NOT NULL DEFAULT '18:00',
+      guests INTEGER NOT NULL DEFAULT 1,
+      total_price REAL NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending',
+      notes TEXT NOT NULL DEFAULT '',
+      admin_notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS blocked_slots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+      block_date TEXT NOT NULL,
+      start_time TEXT NOT NULL DEFAULT '00:00',
+      end_time TEXT NOT NULL DEFAULT '23:59',
+      reason TEXT NOT NULL DEFAULT 'Mantenimiento',
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS inquiries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      phone TEXT NOT NULL DEFAULT '',
+      interest TEXT NOT NULL DEFAULT 'Visita guiada',
+      preferred_date TEXT NOT NULL DEFAULT '',
+      message TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'new',
+      admin_notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+  `);
+
+  seedInitialData();
+}
+
+function upsertSettingIfMissing(key, value) {
+  const existing = db.prepare('SELECT key FROM site_settings WHERE key = ?').get(key);
+  if (!existing) {
+    db.prepare('INSERT INTO site_settings (key, value_json) VALUES (?, ?)').run(key, JSON.stringify(value));
+  }
+}
+
+function seedInitialData() {
+  const adminCount = db.prepare('SELECT COUNT(*) as total FROM admins').get().total;
+  if (adminCount === 0) {
+    db.prepare('INSERT INTO admins (name, email, password_hash) VALUES (?, ?, ?)').run(
+      'Administración',
+      'admin@ateliermesa.uy',
+      hashPassword('Coworking2026!')
+    );
+  }
+
+  upsertSettingIfMissing('brand', {
+    name: 'Atelier & Mesa',
+    monogram: 'A·M',
+    tagline: 'Casa de trabajo compartido',
+    city: 'Centro · Montevideo',
+    address: 'Sarandí 482, Piso 2',
+    phone: '+598 2915 4420',
+    whatsapp: '+598 99 412 830',
+    email: 'hola@ateliermesa.uy',
+    hoursWeekday: 'Lunes a viernes · 08:00 a 20:30',
+    hoursWeekend: 'Sábados · 09:30 a 14:00',
+    mapUrl: 'https://maps.google.com',
+    currencySymbol: '$',
+    currencyCode: 'USD',
+    themePreset: 'caliza'
+  });
+
+  upsertSettingIfMissing('hero', {
+    eyebrow: 'Alquiler de espacios · Pases por día, hora y mes',
+    title: 'Un espacio sereno, con luz natural, pensado para trabajar en serio.',
+    subtitle: 'Escritorios amplios en madera de roble, oficinas privadas con aislamiento acústico y salas de directorio listas para recibir clientes. Sin permanencias forzadas ni letra chica.',
+    primaryCta: 'Explorar espacios',
+    secondaryCta: 'Agendar visita',
+    imageUrl: '/images/hero-lounge.jpg',
+    imageCaption: 'Nave principal · Segundo piso sobre calle Sarandí',
+    statusNote: 'Disponibilidad inmediata esta semana'
+  });
+
+  upsertSettingIfMissing('about', {
+    eyebrow: 'Arquitectura y criterio',
+    title: 'Menos ruido visual, mejores mesas y café bien preparado.',
+    paragraphs: [
+      'Recuperamos una planta luminosa de principios de siglo conservando sus ventanales altos, carpintería de roble y pisos calcáreos. En lugar de saturar el lugar de puestos apretados, priorizamos metros reales entre escritorios y acústica cuidada.',
+      'Todo el edificio opera con acceso autónomo por código, fibra óptica simétrica con doble respaldo y cocina equipada para quienes pasan el día completo.'
+    ],
+    imageUrl: '/images/quiet-desk.jpg',
+    highlights: [
+      { label: 'Superficie total', value: '540 m² en dos plantas' },
+      { label: 'Conectividad', value: '1 Gbps simétrico + failover' },
+      { label: 'Cabinas privadas', value: '6 cabinas insonorizadas' },
+      { label: 'Recepción', value: 'Lun a Vie de 08:30 a 19:00' }
+    ]
+  });
+
+  upsertSettingIfMissing('sections', {
+    showSpaces: true,
+    showPlans: true,
+    showAbout: true,
+    showAmenities: true,
+    showTestimonials: true,
+    showFaqs: true,
+    showTourForm: true
+  });
+
+  upsertSettingIfMissing('footer', {
+    note: 'Edificio sin barreras arquitectónicas, estacionamiento para bicicletas en planta baja y visitas guiadas todos los días hábiles.',
+    instagramUrl: 'https://instagram.com',
+    linkedinUrl: 'https://linkedin.com'
+  });
+
+  const spaceCount = db.prepare('SELECT COUNT(*) as total FROM spaces').get().total;
+  if (spaceCount === 0) {
+    const insertSpace = db.prepare(`
+      INSERT INTO spaces (
+        slug, name, category, short_description, description,
+        capacity, area_sqm, floor_zone, price_hour, price_day, price_month,
+        booking_mode, amenities_json, images_json, is_featured, is_active, sort_order
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    `);
+
+    const seedSpaces = [
+      [
+        'mesa-lounge-norte',
+        'Mesas Compartidas · Ala Norte',
+        'escritorio_flexible',
+        'Puestos amplios junto a los ventanales principales, ideales para jornadas focalizadas.',
+        'Acceso a las mesas comunitarias de roble macizo con tomas individuales empotradas, iluminación regulable y acceso libre a cabinas telefónicas para llamadas cortas.',
+        1, 120, 'Planta 2 · Frente',
+        0, 18, 165,
+        'daily',
+        ['Fibra 1 Gbps', 'Café de especialidad', 'Cabinas telefónicas', 'Acceso 08:00–20:30'],
+        ['/images/hero-lounge.jpg', '/images/quiet-desk.jpg'],
+        1, 1
+      ],
+      [
+        'estudio-silencioso-roble',
+        'Escritorio Dedicado · Zona Silencio',
+        'escritorio_fijo',
+        'Tu puesto fijo con cajonera con llave, monitor opcional y acceso 24/7.',
+        'Pensado para profesionales independientes o remotos que prefieren dejar su equipo armado. Incluye domicilio comercial, taquilla personal y 6 horas mensuales de sala de reunión.',
+        1, 6, 'Planta 2 · Patio interno',
+        0, 0, 260,
+        'monthly',
+        ['Acceso 24/7', 'Cajonera con llave', '6h de sala incluidas', 'Domicilio comercial'],
+        ['/images/quiet-desk.jpg'],
+        1, 2
+      ],
+      [
+        'oficina-atelier-4',
+        'Oficina Privada · Atelier 4',
+        'oficina_privada',
+        'Despacho cerrado en vidrio acústico para equipos de hasta 4 personas.',
+        'Oficina privada luminosa equipada con cuatro escritorios ergonómicos, pizarra de vidrio templado, cerradura inteligente y climatización independiente.',
+        4, 22, 'Planta 3 · Esquina',
+        0, 85, 890,
+        'hybrid',
+        ['Cerradura digital', 'Climatización propia', '12h de sala incluidas', 'Limpieza diaria'],
+        ['/images/private-office.jpg'],
+        1, 3
+      ],
+      [
+        'oficina-estudio-6',
+        'Oficina Privada · Estudio 6',
+        'oficina_privada',
+        'Suite de trabajo amplia para equipos de 5 a 6 integrantes con mesa auxiliar.',
+        'Espacio privado con doble orientación de luz natural, mobiliario completo, espacio de guardado y acceso ilimitado a áreas comunes y cocina.',
+        6, 34, 'Planta 3 · Frente',
+        0, 120, 1290,
+        'hybrid',
+        ['Acceso 24/7', 'Mesa auxiliar', '18h de sala incluidas', 'Recepción de paquetería'],
+        ['/images/private-office.jpg', '/images/hero-lounge.jpg'],
+        0, 4
+      ],
+      [
+        'sala-directorio-travertino',
+        'Sala de Directorio · Travertino',
+        'sala_reunion',
+        'Sala formal para presentaciones con clientes, talleres o sesiones de equipo.',
+        'Equipada con mesa ovalada para 8 personas, pantalla 4K con conexión inalámbrica y HDMI, cámara gran angular para videollamadas híbridas y servicio de agua y café.',
+        8, 28, 'Planta 2 · Centro',
+        32, 190, 0,
+        'hourly',
+        ['Pantalla 4K + cámara', 'Café y agua incluidos', 'Aislación acústica', 'Reserva por hora'],
+        ['/images/meeting-room.jpg'],
+        1, 5
+      ],
+      [
+        'sala-taller-patio',
+        'Sala de Trabajo · Patio',
+        'sala_reunion',
+        'Sala compacta para entrevistas, mentorías o reuniones de hasta 4 personas.',
+        'Ambiente cálido y reservado junto al patio interior con luz natural filtrada, ideal para sesiones 1 a 1, entrevistas o jornadas breves de trabajo en dupla.',
+        4, 15, 'Planta 2 · Fondo',
+        20, 110, 0,
+        'hourly',
+        ['Monitor 32" USB-C', 'Pizarra blanca', 'Luz natural', 'Reserva inmediata'],
+        ['/images/meeting-room.jpg', '/images/private-office.jpg'],
+        0, 6
+      ]
+    ];
+
+    for (const s of seedSpaces) {
+      insertSpace.run(
+        s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+        s[8], s[9], s[10], s[11], JSON.stringify(s[12]), JSON.stringify(s[13]), s[14], s[15]
+      );
+    }
+  }
+
+  const planCount = db.prepare('SELECT COUNT(*) as total FROM plans').get().total;
+  if (planCount === 0) {
+    const insertPlan = db.prepare(`
+      INSERT INTO plans (name, subtitle, price, billing_period, description, features_json, is_highlighted, sort_order)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const seedPlans = [
+      [
+        'Pase Diario',
+        'Sin compromiso · Pago por jornada',
+        18, 'por día',
+        'Para quienes visitan la ciudad o necesitan un cambio de aire productivo por un día.',
+        ['Acceso de 08:00 a 20:30', 'Escritorio en zona compartida', 'Café filtrado y té incluidos', 'Uso de cabinas para llamadas'],
+        0, 1
+      ],
+      [
+        'Membresía Flexible',
+        'Ideal para modalidad híbrida',
+        165, 'por mes',
+        'Acceso ilimitado de lunes a viernes a todas las mesas abiertas, livings y terrazas.',
+        ['Acceso en horario extendido', '2 horas mensuales de sala de reunión', 'Impresiones y escáner incluidos', 'Descuento del 20% en salas extra'],
+        0, 2
+      ],
+      [
+        'Escritorio Dedicado',
+        'Tu puesto fijo todos los días',
+        260, 'por mes',
+        'Un escritorio asignado exclusivamente para vos en nuestra zona silenciosa.',
+        ['Acceso 24/7 con llave digital', 'Cajonera personal con cerradura', '6 horas mensuales de sala de reunión', 'Recepción de correspondencia y paquetes'],
+        1, 3
+      ],
+      [
+        'Oficina Privada',
+        'Equipos de 2 a 8 personas',
+        890, 'desde / mes',
+        'Espacios cerrados listos para entrar a trabajar hoy mismo con gastos incluidos.',
+        ['Acceso 24/7 para todo el equipo', 'Limpieza, luz y fibra dedicadas', '12 a 18 horas de directorio al mes', 'Facturación empresarial mensual'],
+        0, 4
+      ]
+    ];
+    for (const p of seedPlans) {
+      insertPlan.run(p[0], p[1], p[2], p[3], p[4], JSON.stringify(p[5]), p[6], p[7]);
+    }
+  }
+
+  const amenityCount = db.prepare('SELECT COUNT(*) as total FROM amenities').get().total;
+  if (amenityCount === 0) {
+    const insertAmenity = db.prepare('INSERT INTO amenities (title, description, category, sort_order) VALUES (?, ?, ?, ?)');
+    const seedAmenities = [
+      ['Fibra óptica dual', 'Red simétrica de 1 Gbps con balanceo automático y Wi-Fi 6E en cada sector.', 'Conectividad', 1],
+      ['Cabinas acústicas', 'Seis cabinas individuales ventiladas para llamadas y videollamadas sin eco.', 'Acústica', 2],
+      ['Barra de café y cocina', 'Espresso de especialidad molido al momento, infusiones, heladera y vajilla completa.', 'Hospitalidad', 3],
+      ['Acceso autónomo 24/7', 'Ingreso con código personal o tarjeta para planes dedicados y oficinas privadas.', 'Operación', 4],
+      ['Domicilio comercial', 'Recepción de envíos, mensajería y soporte administrativo en horario laboral.', 'Servicios', 5],
+      ['Bicicletero y duchas', 'Estacionamiento interno para bicicletas y vestuario con ducha en planta baja.', 'Movilidad', 6]
+    ];
+    for (const a of seedAmenities) {
+      insertAmenity.run(a[0], a[1], a[2], a[3]);
+    }
+  }
+
+  const testimonialCount = db.prepare('SELECT COUNT(*) as total FROM testimonials').get().total;
+  if (testimonialCount === 0) {
+    const insertT = db.prepare('INSERT INTO testimonials (author_name, author_role, company, quote, sort_order) VALUES (?, ?, ?, ?, ?)');
+    insertT.run(
+      'Lucía Fernández',
+      'Socia directora',
+      'Estudio Norte Arquitectura',
+      'Buscábamos un lugar que no pareciera una oficina corporativa fría ni un café ruidoso. Acá recibimos clientes con total tranquilidad y la acústica de las salas es impecable.',
+      1
+    );
+    insertT.run(
+      'Martín Etcheverry',
+      'Ingeniero de producto',
+      'Trabajo remoto',
+      'La luz natural de la mañana y saber que siempre tengo mi escritorio armado con buen internet cambiaron por completo mi rutina semanal.',
+      2
+    );
+    insertT.run(
+      'Carolina Méndez',
+      'Consultora legal',
+      'Méndez & Asociados',
+      'Empezamos con pases diarios y terminamos alquilando una oficina para cuatro personas. La flexibilidad de ajustar espacio sin trámites eternos vale muchísimo.',
+      3
+    );
+  }
+
+  const faqCount = db.prepare('SELECT COUNT(*) as total FROM faqs').get().total;
+  if (faqCount === 0) {
+    const insertFaq = db.prepare('INSERT INTO faqs (question, answer, sort_order) VALUES (?, ?, ?)');
+    insertFaq.run(
+      '¿Puedo conocer el espacio antes de contratar un plan?',
+      'Sí. Coordinamos visitas guiadas de 15 minutos de lunes a viernes entre las 09:30 y las 18:00. También podés probar la dinámica contratando un Pase Diario sin compromiso.',
+      1
+    );
+    insertFaq.run(
+      '¿Hay contratos de permanencia mínima?',
+      'No. Las membresías mensuales funcionan mes a mes con aviso previo de 15 días. Las oficinas privadas tienen un mínimo sugerido de un mes calendario.',
+      2
+    );
+    insertFaq.run(
+      '¿Las salas de reunión se pueden alquilar sin ser miembro?',
+      'Sí, cualquier persona o empresa puede reservar la Sala Travertino o la Sala Patio por hora o por jornada completa directamente desde esta web.',
+      3
+    );
+    insertFaq.run(
+      '¿Qué incluye exactamente la tarifa mensual?',
+      'Incluye electricidad, climatización, limpieza diaria, internet de alta velocidad, café e infusiones, acceso a cocina, recepción de paquetería e impuestos del edificio.',
+      4
+    );
+  }
+
+  const bookingCount = db.prepare('SELECT COUNT(*) as total FROM bookings').get().total;
+  if (bookingCount === 0) {
+    const today = new Date().toISOString().slice(0, 10);
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const insertB = db.prepare(`
+      INSERT INTO bookings (
+        reference_code, space_id, customer_name, customer_email, customer_phone,
+        company_name, booking_type, booking_date, start_time, end_time,
+        guests, total_price, status, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    insertB.run('AM-1042', 5, 'Valentina Sosa', 'valentina@estudiover.uy', '+598 98 320 114', 'Estudio Ver', 'hourly', today, '10:00', '12:00', 6, 64, 'confirmed', 'Necesitan adaptador HDMI');
+    insertB.run('AM-1043', 1, 'Nicolás Pereira', 'nicolas@pereiradev.com', '+598 99 110 245', 'Freelance', 'daily', today, '09:00', '18:00', 1, 18, 'confirmed', '');
+    insertB.run('AM-1044', 3, 'Agustina Bastos', 'abastos@kinetica.uy', '+598 94 781 900', 'Kinética Lab', 'monthly', tomorrow, '09:00', '18:00', 4, 890, 'pending', 'Consulta por ingreso el día 1');
+  }
+}
+
+export function getAllSettings() {
+  const rows = db.prepare('SELECT key, value_json FROM site_settings').all();
+  const result = {};
+  for (const row of rows) {
+    try {
+      result[row.key] = JSON.parse(row.value_json);
+    } catch {
+      result[row.key] = row.value_json;
+    }
+  }
+  return result;
+}

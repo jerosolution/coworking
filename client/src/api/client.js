@@ -1,0 +1,75 @@
+const TOKEN_KEY = 'cw_admin_token';
+
+export function getToken() {
+  return localStorage.getItem(TOKEN_KEY) || '';
+}
+
+export function setToken(token) {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+async function request(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (!(options.body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const token = getToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(path, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Error ${res.status}`);
+  }
+  return data;
+}
+
+export const api = {
+  getBootstrap: () => request('/api/public/bootstrap'),
+  getAvailability: (spaceId, date) => request(`/api/public/spaces/${spaceId}/availability?date=${encodeURIComponent(date)}`),
+  createBooking: (payload) => request('/api/public/bookings', { method: 'POST', body: JSON.stringify(payload) }),
+  createInquiry: (payload) => request('/api/public/inquiries', { method: 'POST', body: JSON.stringify(payload) }),
+
+  login: (email, password) => request('/api/admin/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  getDashboard: () => request('/api/admin/dashboard'),
+  uploadImage: (file) => {
+    const fd = new FormData();
+    fd.append('image', file);
+    return request('/api/admin/upload', { method: 'POST', body: fd });
+  },
+  updateSettings: (key, value) => request(`/api/admin/settings/${key}`, { method: 'PUT', body: JSON.stringify(value) }),
+  updatePassword: (payload) => request('/api/admin/password', { method: 'PUT', body: JSON.stringify(payload) }),
+
+  createSpace: (payload) => request('/api/admin/spaces', { method: 'POST', body: JSON.stringify(payload) }),
+  updateSpace: (id, payload) => request(`/api/admin/spaces/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteSpace: (id) => request(`/api/admin/spaces/${id}`, { method: 'DELETE' }),
+
+  createPlan: (payload) => request('/api/admin/plans', { method: 'POST', body: JSON.stringify(payload) }),
+  updatePlan: (id, payload) => request(`/api/admin/plans/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deletePlan: (id) => request(`/api/admin/plans/${id}`, { method: 'DELETE' }),
+
+  createAmenity: (payload) => request('/api/admin/amenities', { method: 'POST', body: JSON.stringify(payload) }),
+  updateAmenity: (id, payload) => request(`/api/admin/amenities/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteAmenity: (id) => request(`/api/admin/amenities/${id}`, { method: 'DELETE' }),
+
+  createTestimonial: (payload) => request('/api/admin/testimonials', { method: 'POST', body: JSON.stringify(payload) }),
+  updateTestimonial: (id, payload) => request(`/api/admin/testimonials/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteTestimonial: (id) => request(`/api/admin/testimonials/${id}`, { method: 'DELETE' }),
+
+  createFaq: (payload) => request('/api/admin/faqs', { method: 'POST', body: JSON.stringify(payload) }),
+  updateFaq: (id, payload) => request(`/api/admin/faqs/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteFaq: (id) => request(`/api/admin/faqs/${id}`, { method: 'DELETE' }),
+
+  createAdminBooking: (payload) => request('/api/admin/bookings', { method: 'POST', body: JSON.stringify(payload) }),
+  updateBooking: (id, payload) => request(`/api/admin/bookings/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteBooking: (id) => request(`/api/admin/bookings/${id}`, { method: 'DELETE' }),
+
+  createBlockedSlot: (payload) => request('/api/admin/blocked-slots', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteBlockedSlot: (id) => request(`/api/admin/blocked-slots/${id}`, { method: 'DELETE' }),
+
+  updateInquiry: (id, payload) => request(`/api/admin/inquiries/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteInquiry: (id) => request(`/api/admin/inquiries/${id}`, { method: 'DELETE' })
+};

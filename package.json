@@ -1,0 +1,14 @@
+{
+  "name": "coworking-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plataforma web de alquiler de coworking 100% gestionable con React y Node.js",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "dev": "node scripts/dev.js",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server start"
+  }
+}

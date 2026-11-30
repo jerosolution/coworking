@@ -1,0 +1,16 @@
+{
+  "name": "coworking-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --no-warnings --watch src/index.js",
+    "start": "node --no-warnings src/index.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "coworking-platform": "file:..",
+    "express": "^4.21.2",
+    "multer": "^2.5.0"
+  }
+}
