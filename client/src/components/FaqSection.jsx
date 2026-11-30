@@ -6,11 +6,8 @@ export default function FaqSection({ faqs }) {
 
   return (
     <section id="preguntas" className="section">
-      <div className="container" style={{ maxWidth: '880px' }}>
-        <div style={{ marginBottom: '36px' }}>
-          <div className="eyebrow">Preguntas frecuentes</div>
-          <h2 className="section-title">Condiciones de ingreso y funcionamiento.</h2>
-        </div>
+      <div className="container" style={{ maxWidth: '860px' }}>
+        <h2 className="section-title" style={{ marginBottom: '24px' }}>Preguntas frecuentes</h2>
 
         <div className="faq-list">
           {faqs.map((item) => {

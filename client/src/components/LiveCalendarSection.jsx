@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Clock } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { api, formatDurationLabel, subscribeRealtime } from '../api/client';
 
 const MONTH_NAMES = [
@@ -37,7 +37,6 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
   const [dayData, setDayData] = useState(null);
   const [selectedStart, setSelectedStart] = useState('09:00');
   const [selectedDuration, setSelectedDuration] = useState(60);
-  const [lastSync, setLastSync] = useState(() => new Date().toLocaleTimeString('es-UY'));
 
   const fetchCalendarAndDay = useCallback(async () => {
     if (!selectedSpace) return;
@@ -48,7 +47,6 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
       ]);
       setCalendarData(cal);
       setDayData(day);
-      setLastSync(new Date().toLocaleTimeString('es-UY'));
 
       const allowed = day.rules?.allowedDurationsMinutes || [60];
       setSelectedDuration((prev) => (allowed.includes(prev) ? prev : allowed[0] || 60));
@@ -60,7 +58,7 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
         return firstFree ? firstFree.start : prev;
       });
     } catch {
-      // ignore transient errors
+      // ignore
     }
   }, [selectedSpace, currentMonth, selectedDate]);
 
@@ -80,14 +78,12 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
   function changeMonth(delta) {
     const [y, m] = currentMonth.split('-').map(Number);
     const dt = new Date(Date.UTC(y, m - 1 + delta, 1));
-    const nextMonth = dt.toISOString().slice(0, 7);
-    setCurrentMonth(nextMonth);
+    setCurrentMonth(dt.toISOString().slice(0, 7));
   }
 
-  // Construir celdas del calendario (Lunes como primer día)
   const calendarCells = useMemo(() => {
     const [y, m] = currentMonth.split('-').map(Number);
-    const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(); // 0=Dom .. 6=Sab
+    const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
     const leadingBlanks = (firstDow + 6) % 7;
     const days = calendarData?.days || [];
     const cells = [];
@@ -127,24 +123,9 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
   return (
     <section id="calendario" className="section">
       <div className="container">
-        <div className="section-header">
-          <div>
-            <div className="eyebrow">Disponibilidad sincronizada</div>
-            <h2 className="section-title">Calendario y horarios en tiempo real.</h2>
-          </div>
-          <div>
-            <div className="live-badge" style={{ marginBottom: '10px' }}>
-              <span className="live-pulse" />
-              <span>EN VIVO · Actualizado {lastSync}</span>
-            </div>
-            <p className="section-lead">
-              Consultá qué días y franjas están libres ahora mismo. Las opciones de duración se adaptan según la configuración vigente de cada espacio.
-            </p>
-          </div>
-        </div>
+        <h2 className="section-title" style={{ marginBottom: '20px' }}>Calendario y horarios</h2>
 
-        {/* Selector de espacio */}
-        <div className="filter-tabs" style={{ marginBottom: '22px' }}>
+        <div className="filter-tabs" style={{ marginBottom: '20px' }}>
           {spaces.map((sp) => (
             <button
               key={sp.id}
@@ -158,13 +139,12 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
         </div>
 
         <div className="live-calendar-shell">
-          {/* Columna izquierda: Calendario mensual */}
           <div>
             <div className="cal-header">
               <button type="button" className="btn btn-outline btn-sm" onClick={() => changeMonth(-1)} aria-label="Mes anterior">
                 <ChevronLeft size={16} />
               </button>
-              <strong className="font-serif" style={{ fontSize: '1.35rem', fontWeight: 400 }}>
+              <strong className="font-serif" style={{ fontSize: '1.3rem', fontWeight: 400 }}>
                 {MONTH_NAMES[(monthNum || 1) - 1]} {yearNum}
               </strong>
               <button type="button" className="btn btn-outline btn-sm" onClick={() => changeMonth(1)} aria-label="Mes siguiente">
@@ -191,7 +171,6 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
                     disabled={isDisabled}
                     className={`cal-day ${isSelected ? 'selected' : ''}`}
                     onClick={() => setSelectedDate(cell.date)}
-                    title={`${cell.date} · ${cell.freeSlotsCount} bloques libres`}
                   >
                     <span className="cal-day-num">{dayNumber}</span>
                     {cell.dayStatus !== 'past' && (
@@ -202,55 +181,33 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
               })}
             </div>
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', marginTop: '16px', fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', marginTop: '14px', fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                 <span className="cal-day-dot available" /> Libre
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                <span className="cal-day-dot partial" /> Parcialmente reservado
+                <span className="cal-day-dot partial" /> Parcial
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                <span className="cal-day-dot full" /> Completo / Cerrado
+                <span className="cal-day-dot full" /> Completo
               </span>
-            </div>
-
-            <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid var(--border)', fontSize: '0.83rem', color: 'var(--ink-muted)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                <span>Horario habilitado:</span>
-                <strong className="font-mono">{rules.openTime} – {rules.closeTime}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                <span>Intervalo de bloques:</span>
-                <strong className="font-mono">{rules.slotIntervalMinutes} min</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>Tiempo mín. / máx. configurado:</span>
-                <strong className="font-mono">
-                  {formatDurationLabel(rules.minDurationMinutes)} – {formatDurationLabel(rules.maxDurationMinutes)}
-                </strong>
-              </div>
             </div>
           </div>
 
-          {/* Columna derecha: Duración configurable + Grilla horaria en vivo */}
           <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderBottom: '1px solid var(--border)', paddingBottom: '12px', marginBottom: '16px' }}>
-                <div>
-                  <div className="eyebrow">Fecha seleccionada</div>
-                  <h3 className="font-serif" style={{ margin: '4px 0 0', fontSize: '1.45rem', fontWeight: 400 }}>
-                    {selectedDate} · {selectedSpace.name}
-                  </h3>
-                </div>
-                <span className="font-mono" style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
-                  {dayData?.freeSlotsCount ?? 0} de {dayData?.totalSlotsCount ?? 0} bloques libres
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderBottom: '1px solid var(--border)', paddingBottom: '10px', marginBottom: '14px' }}>
+                <h3 className="font-serif" style={{ margin: 0, fontSize: '1.35rem', fontWeight: 400 }}>
+                  {selectedDate} · {selectedSpace.name}
+                </h3>
+                <span className="font-mono" style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+                  {dayData?.availableUnitsCount ?? 0} de {dayData?.totalUnits ?? 1} disponibles
                 </span>
               </div>
 
-              {/* Cantidad de tiempo configurable por el admin */}
               <div>
-                <label className="eyebrow" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <Clock size={13} /> 1. Elegí la cantidad de tiempo
+                <label className="eyebrow" style={{ display: 'block', marginBottom: '6px' }}>
+                  Duración
                 </label>
                 <div className="duration-pills">
                   {(rules.allowedDurationsMinutes || []).map((mins) => {
@@ -270,15 +227,14 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
                 </div>
               </div>
 
-              {/* Grilla horaria en vivo */}
               <div>
                 <label className="eyebrow" style={{ display: 'block', marginBottom: '8px' }}>
-                  2. Elegí el horario de inicio ({selectedStart} a {computedEnd})
+                  Horario ({selectedStart} a {computedEnd})
                 </label>
 
                 {!dayData?.isDayOpen ? (
                   <div className="panel-card" style={{ backgroundColor: 'var(--bg)', textAlign: 'center', margin: '12px 0' }}>
-                    El coworking permanece cerrado en la fecha seleccionada. Elegí otro día en el calendario.
+                    Cerrado en esta fecha.
                   </div>
                 ) : (
                   <div className="slots-grid">
@@ -293,15 +249,10 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
                           disabled={!slot.available}
                           className={`slot-btn ${isStart ? 'selected' : inRange ? 'in-range' : ''}`}
                           onClick={() => setSelectedStart(slot.start)}
-                          title={
-                            slot.available
-                              ? `Libre (máx. ${formatDurationLabel(slot.maxDurationMinutes)}${slot.totalUnits > 1 ? ` · ${slot.remainingUnits} cupos` : ''})`
-                              : slot.reason
-                          }
                         >
                           <div>{slot.start}</div>
                           {slot.totalUnits > 1 && slot.available && (
-                            <small style={{ fontSize: '0.66rem', opacity: 0.8 }}>{slot.remainingUnits} disp.</small>
+                            <small style={{ fontSize: '0.64rem', opacity: 0.8 }}>{slot.remainingUnits} lib.</small>
                           )}
                         </button>
                       );
@@ -311,18 +262,15 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
               </div>
             </div>
 
-            <div style={{ borderTop: '1px solid var(--border)', paddingTop: '16px', marginTop: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-              <div>
-                <span className="eyebrow" style={{ display: 'block' }}>Resumen de selección</span>
-                <strong className="font-mono" style={{ fontSize: '0.95rem' }}>
-                  {selectedDate} · {selectedStart} a {computedEnd} ({formatDurationLabel(selectedDuration)})
-                </strong>
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: '14px', marginTop: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+              <strong className="font-mono" style={{ fontSize: '0.95rem' }}>
+                {selectedDate} · {selectedStart} – {computedEnd}
                 {selectedSpace.price_hour > 0 && (
-                  <span className="font-mono" style={{ marginLeft: '10px', color: 'var(--accent)', fontWeight: 500 }}>
+                  <span style={{ marginLeft: '10px', color: 'var(--accent)' }}>
                     {currencySymbol}{Number(((selectedDuration / 60) * selectedSpace.price_hour).toFixed(2))}
                   </span>
                 )}
-              </div>
+              </strong>
 
               <button
                 type="button"
@@ -333,11 +281,11 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
                     date: selectedDate,
                     startTime: selectedStart,
                     durationMinutes: selectedDuration,
-                    bookingType: selectedSpace.price_hour > 0 ? 'hourly' : selectedSpace.price_day > 0 ? 'daily' : 'monthly'
+                    bookingType: 'hourly'
                   })
                 }
               >
-                Reservar este horario
+                Reservar
               </button>
             </div>
           </div>

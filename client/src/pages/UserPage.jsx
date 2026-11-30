@@ -275,13 +275,9 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
             <ArrowLeft size={14} /> Volver al sitio
           </button>
 
-          <div className="eyebrow">Portal de miembros y clientes</div>
-          <h1 className="font-serif" style={{ fontSize: '2rem', fontWeight: 400, margin: '6px 0 8px' }}>
-            {authMode === 'login' ? 'Ingresar a Mi Cuenta' : 'Crear cuenta de cliente'}
+          <h1 className="font-serif" style={{ fontSize: '1.85rem', fontWeight: 400, margin: '0 0 16px' }}>
+            {authMode === 'login' ? 'Mi Cuenta' : 'Crear cuenta'}
           </h1>
-          <p style={{ color: 'var(--ink-muted)', fontSize: '0.9rem', margin: '0 0 20px' }}>
-            Consultá todo tu historial de reservas, repetí tus reservas habituales y reservá nuevos horarios en un solo clic sin volver a cargar tus datos.
-          </p>
 
           <div className="filter-tabs" style={{ marginBottom: '20px' }}>
             <button
@@ -517,8 +513,7 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
           <div className="panel-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
               <div>
-                <div className="eyebrow">Historial sincronizado en tiempo real</div>
-                <h2 className="font-serif" style={{ margin: '4px 0 0', fontSize: '1.65rem', fontWeight: 400 }}>
+                <h2 className="font-serif" style={{ margin: 0, fontSize: '1.55rem', fontWeight: 400 }}>
                   Mis reservas ({bookings.length})
                 </h2>
               </div>
@@ -641,10 +636,9 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
         {/* TAB 2: RESERVA RÁPIDA EN 1 CLIC */}
         {tab === 'quick-book' && (
           <div className="panel-card">
-            <div style={{ marginBottom: '20px' }}>
-              <div className="eyebrow">Tus datos ya están precargados ({user.name} · {user.email})</div>
-              <h2 className="font-serif" style={{ margin: '4px 0 0', fontSize: '1.65rem', fontWeight: 400 }}>
-                Reserva rápida en 1 clic
+            <div style={{ marginBottom: '18px' }}>
+              <h2 className="font-serif" style={{ margin: 0, fontSize: '1.55rem', fontWeight: 400 }}>
+                Nueva reserva
               </h2>
             </div>
 

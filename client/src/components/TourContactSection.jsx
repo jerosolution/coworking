@@ -6,7 +6,7 @@ export default function TourContactSection({ brand }) {
     name: '',
     email: '',
     phone: '',
-    interest: 'Visita guiada',
+    interest: 'Visita',
     preferred_date: '',
     message: ''
   });
@@ -21,7 +21,7 @@ export default function TourContactSection({ brand }) {
     try {
       await api.createInquiry(form);
       setSent(true);
-      setForm({ name: '', email: '', phone: '', interest: 'Visita guiada', preferred_date: '', message: '' });
+      setForm({ name: '', email: '', phone: '', interest: 'Visita', preferred_date: '', message: '' });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -33,15 +33,11 @@ export default function TourContactSection({ brand }) {
     <section id="visita" className="section">
       <div className="container contact-grid">
         <div>
-          <div className="eyebrow">Visitas y consultas a medida</div>
-          <h2 className="section-title">Vení a recorrer la casa antes de decidir.</h2>
-          <p className="section-lead" style={{ marginTop: '16px', marginBottom: '28px' }}>
-            Coordinamos una recorrida breve para mostrarte las oficinas disponibles, probar la conexión y responder dudas sobre facturación o ingreso de equipos.
-          </p>
+          <h2 className="section-title" style={{ marginTop: 0, marginBottom: '20px' }}>Contacto</h2>
 
           <div className="highlights-table">
             <div className="highlight-row">
-              <span>Ubicación</span>
+              <span>Dirección</span>
               <strong>{brand.address}, {brand.city}</strong>
             </div>
             <div className="highlight-row">
@@ -49,7 +45,7 @@ export default function TourContactSection({ brand }) {
               <strong>{brand.phone} · {brand.whatsapp}</strong>
             </div>
             <div className="highlight-row">
-              <span>Correo</span>
+              <span>Email</span>
               <strong>{brand.email}</strong>
             </div>
             <div className="highlight-row">
@@ -60,13 +56,13 @@ export default function TourContactSection({ brand }) {
         </div>
 
         <div className="form-card">
-          <h3 className="font-serif" style={{ fontSize: '1.6rem', fontWeight: 400, margin: '0 0 18px' }}>
-            Solicitar visita o cotización
+          <h3 className="font-serif" style={{ fontSize: '1.45rem', fontWeight: 400, margin: '0 0 16px' }}>
+            Enviar consulta o agendar visita
           </h3>
 
           {sent && (
             <div className="alert alert-ok">
-              Recibimos tu mensaje. Te responderemos a la brevedad para confirmar día y horario.
+              Consulta enviada.
             </div>
           )}
           {error && <div className="alert alert-err">{error}</div>}
@@ -74,7 +70,7 @@ export default function TourContactSection({ brand }) {
           <form onSubmit={handleSubmit}>
             <div className="field-grid">
               <div className="field">
-                <label>Nombre y apellido *</label>
+                <label>Nombre *</label>
                 <input
                   type="text"
                   className="input"
@@ -97,7 +93,7 @@ export default function TourContactSection({ brand }) {
 
             <div className="field-grid">
               <div className="field">
-                <label>Teléfono / WhatsApp</label>
+                <label>Teléfono</label>
                 <input
                   type="text"
                   className="input"
@@ -106,43 +102,28 @@ export default function TourContactSection({ brand }) {
                 />
               </div>
               <div className="field">
-                <label>Motivo de consulta</label>
-                <select
-                  className="select"
-                  value={form.interest}
-                  onChange={(e) => setForm({ ...form, interest: e.target.value })}
-                >
-                  <option value="Visita guiada">Visita guiada</option>
-                  <option value="Oficina privada para equipo">Oficina privada para equipo</option>
-                  <option value="Escritorio fijo o flexible">Escritorio fijo o flexible</option>
-                  <option value="Evento o taller privado">Evento o taller privado</option>
-                </select>
+                <label>Fecha preferida</label>
+                <input
+                  type="date"
+                  className="input"
+                  value={form.preferred_date}
+                  onChange={(e) => setForm({ ...form, preferred_date: e.target.value })}
+                />
               </div>
             </div>
 
             <div className="field">
-              <label>Día sugerido para visitarnos</label>
-              <input
-                type="date"
-                className="input"
-                value={form.preferred_date}
-                onChange={(e) => setForm({ ...form, preferred_date: e.target.value })}
-              />
-            </div>
-
-            <div className="field">
-              <label>Contanos qué necesitás</label>
+              <label>Mensaje</label>
               <textarea
                 rows={3}
                 className="textarea"
-                placeholder="Cantidad de personas, fecha estimada de ingreso o consultas específicas..."
                 value={form.message}
                 onChange={(e) => setForm({ ...form, message: e.target.value })}
               />
             </div>
 
             <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={sending}>
-              {sending ? 'Enviando consulta...' : 'Enviar solicitud'}
+              {sending ? 'Enviando...' : 'Enviar'}
             </button>
           </form>
         </div>

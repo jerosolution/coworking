@@ -9,12 +9,11 @@ export default function EditorialAbout({ about }) {
         </div>
 
         <div>
-          <div className="eyebrow">{about.eyebrow}</div>
-          <h2 className="section-title">{about.title}</h2>
+          <h2 className="section-title" style={{ marginTop: 0 }}>{about.title}</h2>
 
-          <div style={{ marginTop: '20px' }}>
+          <div style={{ marginTop: '16px' }}>
             {(about.paragraphs || []).map((p, i) => (
-              <p key={i} style={{ color: 'var(--ink-muted)', marginBottom: '16px', fontSize: '1rem' }}>
+              <p key={i} style={{ color: 'var(--ink-muted)', marginBottom: '14px', fontSize: '0.98rem' }}>
                 {p}
               </p>
             ))}

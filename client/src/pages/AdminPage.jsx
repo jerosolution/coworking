@@ -283,13 +283,9 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
           <button type="button" onClick={onExitAdmin} className="btn btn-outline btn-sm" style={{ marginBottom: '20px' }}>
             <ArrowLeft size={14} /> Volver al sitio público
           </button>
-          <div className="eyebrow">Gestión integral</div>
-          <h1 className="font-serif" style={{ fontSize: '2rem', fontWeight: 400, margin: '8px 0 6px' }}>
-            Panel de Administración
+          <h1 className="font-serif" style={{ fontSize: '1.85rem', fontWeight: 400, margin: '0 0 18px' }}>
+            Administración
           </h1>
-          <p style={{ color: 'var(--ink-muted)', fontSize: '0.9rem', margin: '0 0 22px' }}>
-            Gestioná todas las reservas en tiempo real, puestos disponibles, tiempos de reserva, espacios y contenidos.
-          </p>
 
           {loginError && <div className="alert alert-err">{loginError}</div>}
 
@@ -341,13 +337,10 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
     <div className="admin-shell" data-theme={brandDraft.themePreset || 'caliza'}>
       <aside className="admin-sidebar">
         <div>
-          <div style={{ paddingBottom: '18px', borderBottom: '1px solid var(--border)', marginBottom: '18px' }}>
+          <div style={{ paddingBottom: '16px', borderBottom: '1px solid var(--border)', marginBottom: '16px' }}>
             <div className="eyebrow">Administración</div>
-            <div className="font-serif" style={{ fontSize: '1.35rem', marginTop: '4px' }}>
+            <div className="font-serif" style={{ fontSize: '1.3rem', marginTop: '4px' }}>
               {brandDraft.name || 'Espacio Coworking'}
-            </div>
-            <div className="live-badge" style={{ marginTop: '8px' }}>
-              <span className="live-pulse" /> Sincronizado en vivo
             </div>
           </div>
 
@@ -414,9 +407,8 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                 <div className="panel-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '18px' }}>
                     <div>
-                      <div className="eyebrow">Gestión operativa de reservas</div>
-                      <h2 className="font-serif" style={{ margin: '4px 0 0', fontSize: '1.65rem', fontWeight: 400 }}>
-                        Reservas registradas ({dashboard.bookings.length})
+                      <h2 className="font-serif" style={{ margin: 0, fontSize: '1.55rem', fontWeight: 400 }}>
+                        Reservas ({dashboard.bookings.length})
                       </h2>
                     </div>
                     <div className="filter-tabs">
