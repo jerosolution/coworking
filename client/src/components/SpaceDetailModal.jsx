@@ -212,22 +212,8 @@ export default function SpaceDetailModal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-        {/* Encabezado fijo dentro del modal para que nunca se corte */}
-        <div
-          style={{
-            position: 'sticky',
-            top: '-28px',
-            zIndex: 5,
-            backgroundColor: 'var(--surface)',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'flex-start',
-            gap: '16px',
-            paddingBottom: '14px',
-            marginBottom: '18px',
-            borderBottom: '1px solid var(--border)'
-          }}
-        >
+        {/* Encabezado fijo dentro del modal para que nunca recorte el formulario */}
+        <div className="modal-header">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '4px' }}>
               <span className="eyebrow">
@@ -237,14 +223,15 @@ export default function SpaceDetailModal({
                 <span className="live-pulse" /> Disponibilidad en tiempo real
               </span>
             </div>
-            <h2 className="font-serif" style={{ margin: 0, fontSize: '1.75rem', fontWeight: 400 }}>{title}</h2>
+            <h2 className="font-serif" style={{ margin: 0, fontSize: 'clamp(1.35rem, 2.5vw, 1.75rem)', fontWeight: 400 }}>{title}</h2>
           </div>
           <button type="button" className="btn btn-outline btn-sm" onClick={onClose} aria-label="Cerrar">
             <X size={16} />
           </button>
         </div>
 
-        {createdBooking ? (
+        <div className="modal-body">
+          {createdBooking ? (
           <div className="panel-card" style={{ backgroundColor: 'var(--bg)' }}>
             <div className="badge badge-ok" style={{ marginBottom: '12px' }}>Reserva confirmada en tiempo real</div>
             <h3 className="font-serif" style={{ fontSize: '1.5rem', margin: '0 0 8px' }}>
@@ -327,7 +314,7 @@ export default function SpaceDetailModal({
                       </span>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
+                    <div className="units-grid">
                       {units.map((u) => {
                         const isSelected = u.unitNumber === selectedUnitNumber && u.available;
                         return (
@@ -379,7 +366,7 @@ export default function SpaceDetailModal({
                       <div className="eyebrow" style={{ marginBottom: '8px' }}>
                         Disponibilidad próximos días (clic para cambiar fecha)
                       </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: '5px' }}>
+                      <div className="mini-days-grid">
                         {calendarDays.slice(0, 14).map((d) => {
                           const isCurrent = d.date === date;
                           const isClosedOrFull = d.dayStatus === 'closed' || d.dayStatus === 'full';
@@ -688,7 +675,7 @@ export default function SpaceDetailModal({
                 />
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border)', paddingTop: '16px', marginTop: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', borderTop: '1px solid var(--border)', paddingTop: '16px', marginTop: '8px' }}>
                 <div>
                   <span className="eyebrow" style={{ display: 'block' }}>Total calculado</span>
                   <strong className="font-mono" style={{ fontSize: '1.3rem' }}>
@@ -702,6 +689,7 @@ export default function SpaceDetailModal({
             </form>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

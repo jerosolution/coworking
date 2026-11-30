@@ -790,7 +790,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                     loadDashboard();
                   }}
                 >
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '14px' }}>
+                  <div className="field-grid-4">
                     <div className="field">
                       <label>Apertura del calendario</label>
                       <input
@@ -837,7 +837,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                     </div>
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '14px' }}>
+                  <div className="field-grid-4">
                     <div className="field">
                       <label>Tiempo mínimo por reserva (min)</label>
                       <input
@@ -959,9 +959,9 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
 
             {/* TAB 3: ESPACIOS */}
             {tab === 'spaces' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 0.9fr', gap: '24px', alignItems: 'start' }}>
+              <div className="admin-split-grid">
                 <div className="panel-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '16px' }}>
                     <h2 className="font-serif" style={{ margin: 0, fontSize: '1.55rem', fontWeight: 400 }}>
                       Espacios y unidades ({dashboard.spaces.length})
                     </h2>
@@ -970,6 +970,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                     </button>
                   </div>
 
+                  <div className="table-responsive">
                   <table className="data-table">
                     <thead>
                       <tr>
@@ -1029,6 +1030,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
 
                 <div className="panel-card">
@@ -1095,7 +1097,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
+                    <div className="field-grid-3">
                       <div className="field">
                         <label>Capacidad (pers.)</label>
                         <input
@@ -1127,7 +1129,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
+                    <div className="field-grid-3">
                       <div className="field">
                         <label>Precio / hora</label>
                         <input
@@ -1268,9 +1270,9 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
 
             {/* TAB 4: PLANES */}
             {tab === 'plans' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 0.9fr', gap: '24px', alignItems: 'start' }}>
+              <div className="admin-split-grid">
                 <div className="panel-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '16px' }}>
                     <h2 className="font-serif" style={{ margin: 0, fontSize: '1.55rem', fontWeight: 400 }}>
                       Planes y membresías
                     </h2>
@@ -1279,6 +1281,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                     </button>
                   </div>
 
+                  <div className="table-responsive">
                   <table className="data-table">
                     <thead>
                       <tr>
@@ -1326,6 +1329,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
 
                 <div className="panel-card">
@@ -1529,7 +1533,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                       flash('Amenidad agregada.');
                       loadDashboard();
                     }}
-                    style={{ display: 'grid', gridTemplateColumns: '1fr 1.5fr 1fr auto', gap: '10px', marginBottom: '16px' }}
+                    className="amenity-form-grid"
                   >
                     <input className="input" placeholder="Título" required value={newAmenity.title} onChange={(e) => setNewAmenity({ ...newAmenity, title: e.target.value })} />
                     <input className="input" placeholder="Descripción breve" value={newAmenity.description} onChange={(e) => setNewAmenity({ ...newAmenity, description: e.target.value })} />
@@ -1556,7 +1560,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                     }}
                     style={{ display: 'grid', gap: '10px', marginBottom: '16px' }}
                   >
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+                    <div className="field-grid-3">
                       <input className="input" placeholder="Nombre *" required value={newTestimonial.author_name} onChange={(e) => setNewTestimonial({ ...newTestimonial, author_name: e.target.value })} />
                       <input className="input" placeholder="Rol / Profesión" value={newTestimonial.author_role} onChange={(e) => setNewTestimonial({ ...newTestimonial, author_role: e.target.value })} />
                       <input className="input" placeholder="Empresa / Estudio" value={newTestimonial.company} onChange={(e) => setNewTestimonial({ ...newTestimonial, company: e.target.value })} />
@@ -1611,6 +1615,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                 {dashboard.inquiries.length === 0 ? (
                   <p style={{ color: 'var(--ink-muted)' }}>Todavía no ingresaron mensajes desde el formulario de visitas.</p>
                 ) : (
+                  <div className="table-responsive">
                   <table className="data-table">
                     <thead>
                       <tr>
@@ -1659,6 +1664,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 )}
               </div>
             )}

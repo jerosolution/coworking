@@ -749,7 +749,7 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
                         <label className="eyebrow" style={{ display: 'block', marginBottom: '8px' }}>
                           2. Elegí el puesto / unidad disponible ({dayData.availableUnitsCount} de {dayData.totalUnits} libres)
                         </label>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
+                        <div className="units-grid">
                           {dayData.units.map((u) => {
                             const isSel = u.unitNumber === quickUnitNumber && u.available;
                             return (
