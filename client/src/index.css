@@ -896,11 +896,18 @@ textarea {
 }
 
 .slot-btn {
-  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 44px;
+  padding: 7px 6px;
   border: 1px solid var(--border-strong);
   background-color: var(--bg);
   font-family: 'IBM Plex Mono', monospace;
-  font-size: 0.77rem;
+  font-size: 0.75rem;
+  line-height: 1.2;
   cursor: pointer;
   border-radius: 3px;
 }
@@ -922,6 +929,14 @@ textarea {
   color: var(--ink-subtle);
   text-decoration: line-through;
   cursor: not-allowed;
+}
+
+.slot-btn.in-range:disabled {
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+  text-decoration: none;
+  cursor: default;
 }
 
 /* Footer */

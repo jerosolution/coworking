@@ -512,7 +512,7 @@ export default function SpaceDetailModal({
                               onClick={() => setSelectedStart(slot.start)}
                               title={slot.reason || `Disponible (máx. ${formatDurationLabel(slot.maxDurationMinutes)})`}
                             >
-                              {slot.start}
+                              {slot.start}–{slot.end}
                             </button>
                           );
                         })}

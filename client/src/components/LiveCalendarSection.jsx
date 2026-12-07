@@ -284,10 +284,16 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
                           onClick={() => setSelectedStart(slot.start)}
                           title={slot.reason || `Disponible (máx. ${formatDurationLabel(slot.maxDurationMinutes)})`}
                         >
-                          <div>{slot.start}</div>
-                          {slot.totalUnits > 1 && slot.available && (
+                          <div>{slot.start}–{slot.end}</div>
+                          {slot.available && slot.totalUnits > 1 ? (
                             <small style={{ fontSize: '0.64rem', opacity: 0.8 }}>{slot.remainingUnits} lib.</small>
-                          )}
+                          ) : inRange && !isStart ? (
+                            <small style={{ fontSize: '0.64rem', opacity: 0.8 }}>Incluido</small>
+                          ) : !slot.available ? (
+                            <small style={{ fontSize: '0.64rem', opacity: 0.75 }}>
+                              {slot.reason === 'Horario pasado' ? 'Pasado' : slot.reason === 'Franja menor al mínimo' ? 'Cierre' : slot.reason || 'No disp.'}
+                            </small>
+                          ) : null}
                         </button>
                       );
                     })}

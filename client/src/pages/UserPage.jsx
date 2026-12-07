@@ -813,26 +813,31 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
                           <Clock size={13} /> 2. Cantidad de tiempo
                         </label>
                         <div className="duration-pills">
-                          {(rules.allowedDurationsMinutes || []).map((mins) => (
-                            <button
-                              key={mins}
-                              type="button"
-                              disabled={activeSlot && mins > maxFromSelected}
-                              className={`duration-pill ${Number(quickDuration) === mins ? 'active' : ''}`}
-                              onClick={() => setQuickDuration(mins)}
-                            >
-                              {formatDurationLabel(mins)}
-                            </button>
-                          ))}
+                          {(rules.allowedDurationsMinutes || []).map((mins) => {
+                            const disabled = !activeSlot || mins > maxFromSelected;
+                            return (
+                              <button
+                                key={mins}
+                                type="button"
+                                disabled={disabled}
+                                className={`duration-pill ${Number(quickDuration) === mins && !disabled ? 'active' : ''}`}
+                                onClick={() => setQuickDuration(mins)}
+                              >
+                                {formatDurationLabel(mins)}
+                              </button>
+                            );
+                          })}
                         </div>
 
                         <label className="eyebrow" style={{ display: 'block', marginBottom: '8px' }}>
-                          3. Horario de inicio en tiempo real ({quickStart} – {fromMinutes(endMin)})
+                          {activeSlot
+                            ? `3. Horario en tiempo real (${quickStart} – ${fromMinutes(endMin)})`
+                            : '3. Horarios'}
                         </label>
                         <div className="slots-grid">
                           {slots.map((slot) => {
                             const sMin = toMinutes(slot.start);
-                            const isStart = slot.start === quickStart;
+                            const isStart = activeSlot && slot.start === quickStart;
                             const inRange = activeSlot?.available && sMin >= startMin && sMin < endMin;
                             return (
                               <button
@@ -841,8 +846,9 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
                                 disabled={!slot.available}
                                 className={`slot-btn ${isStart ? 'selected' : inRange ? 'in-range' : ''}`}
                                 onClick={() => setQuickStart(slot.start)}
+                                title={slot.reason || `Disponible (máx. ${formatDurationLabel(slot.maxDurationMinutes)})`}
                               >
-                                {slot.start}
+                                {slot.start}–{slot.end}
                               </button>
                             );
                           })}
