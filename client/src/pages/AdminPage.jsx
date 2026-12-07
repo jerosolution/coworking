@@ -14,7 +14,7 @@ import {
   Trash2,
   Upload
 } from 'lucide-react';
-import { api, formatDurationLabel, getToken, setToken, subscribeRealtime } from '../api/client';
+import { api, formatDurationLabel, getToken, localTodayIso, setToken, subscribeRealtime } from '../api/client';
 
 const TABS = [
   { id: 'bookings', label: 'Reservas y ocupación', icon: CalendarDays },
@@ -90,7 +90,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
   // Filtro y monitor en tiempo real de unidades en tab Reservas
   const [bookingFilter, setBookingFilter] = useState('all');
   const [inspectSpaceId, setInspectSpaceId] = useState('');
-  const [inspectDate, setInspectDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [inspectDate, setInspectDate] = useState(() => localTodayIso());
   const [inspectData, setInspectData] = useState(null);
 
   const [rulesDraft, setRulesDraft] = useState({
@@ -116,7 +116,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
     customer_email: '',
     customer_phone: '',
     booking_type: 'hourly',
-    booking_date: new Date().toISOString().slice(0, 10),
+    booking_date: localTodayIso(),
     start_time: '09:00',
     end_time: '11:00',
     duration_minutes: 120,
@@ -129,7 +129,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
 
   const [blockForm, setBlockForm] = useState({
     space_id: '',
-    block_date: new Date().toISOString().slice(0, 10),
+    block_date: localTodayIso(),
     start_time: '08:00',
     end_time: '20:00',
     reason: 'Mantenimiento'
@@ -155,6 +155,16 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
     setTimeout(() => setNotice({ type: '', text: '' }), 4500);
   }
 
+  async function runAction(fn, okMsg) {
+    try {
+      await fn();
+      if (okMsg) flash(okMsg);
+      await loadDashboard();
+    } catch (err) {
+      flash(err.message || 'Ocurrió un error al guardar.', 'err');
+    }
+  }
+
   async function loadDashboard() {
     setLoading(true);
     try {
@@ -174,7 +184,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
         setManualBooking((prev) => ({ ...prev, space_id: prev.space_id || firstId }));
         setBlockForm((prev) => ({ ...prev, space_id: prev.space_id || firstId }));
       }
-      const me = await fetch('/api/admin/me', { headers: { Authorization: `Bearer ${getToken()}` } }).then((r) => r.json());
+      const me = await api.getAdminMe();
       if (me.admin) {
         setSecForm((prev) => ({ ...prev, name: me.admin.name, email: me.admin.email }));
       }
@@ -306,7 +316,6 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                 type="password"
                 className="input"
                 required
-                placeholder="Coworking2026!"
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
               />
@@ -314,10 +323,6 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
             <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
               Ingresar al panel
             </button>
-            <div style={{ marginTop: '14px', padding: '10px 12px', backgroundColor: 'var(--bg-soft)', border: '1px solid var(--border)', fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
-              <strong>Acceso administrador:</strong><br />
-              Email: <span className="font-mono">admin@coworking.com</span> · Clave: <span className="font-mono">Coworking2026!</span>
-            </div>
           </form>
         </div>
       </div>
@@ -675,11 +680,9 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                       Bloquear fechas u horarios
                     </h3>
                     <form
-                      onSubmit={async (e) => {
+                      onSubmit={(e) => {
                         e.preventDefault();
-                        await api.createBlockedSlot(blockForm);
-                        flash('Bloqueo aplicado en el calendario en tiempo real.');
-                        loadDashboard();
+                        runAction(() => api.createBlockedSlot(blockForm), 'Bloqueo aplicado en el calendario.');
                       }}
                     >
                       <div className="field">
@@ -775,11 +778,12 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                 </div>
 
                 <form
-                  onSubmit={async (e) => {
+                  onSubmit={(e) => {
                     e.preventDefault();
-                    await api.updateSettings('bookingRules', rulesDraft);
-                    flash('Configuración de tiempos y calendario actualizada en tiempo real.');
-                    loadDashboard();
+                    runAction(
+                      () => api.updateSettings('bookingRules', rulesDraft),
+                      'Configuración de tiempos y calendario actualizada.'
+                    );
                   }}
                 >
                   <div className="field-grid-4">
@@ -1329,17 +1333,17 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                     {planForm.id ? 'Editar plan' : 'Nuevo plan'}
                   </h3>
                   <form
-                    onSubmit={async (e) => {
+                    onSubmit={(e) => {
                       e.preventDefault();
                       const payload = {
                         ...planForm,
                         features: planForm.featuresText.split('\n').map((s) => s.trim()).filter(Boolean)
                       };
-                      if (planForm.id) await api.updatePlan(planForm.id, payload);
-                      else await api.createPlan(payload);
-                      flash('Plan guardado.');
-                      setPlanForm(EMPTY_PLAN);
-                      loadDashboard();
+                      runAction(async () => {
+                        if (planForm.id) await api.updatePlan(planForm.id, payload);
+                        else await api.createPlan(payload);
+                        setPlanForm(EMPTY_PLAN);
+                      }, 'Plan guardado.');
                     }}
                   >
                     <div className="field">
@@ -1386,11 +1390,9 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                     Identidad, contacto y paleta clara
                   </h2>
                   <form
-                    onSubmit={async (e) => {
+                    onSubmit={(e) => {
                       e.preventDefault();
-                      await api.updateSettings('brand', brandDraft);
-                      flash('Identidad y paleta guardadas.');
-                      loadDashboard();
+                      runAction(() => api.updateSettings('brand', brandDraft), 'Identidad y paleta guardadas.');
                     }}
                   >
                     <div className="field-grid">
@@ -1423,11 +1425,9 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                     Portada principal (Hero)
                   </h2>
                   <form
-                    onSubmit={async (e) => {
+                    onSubmit={(e) => {
                       e.preventDefault();
-                      await api.updateSettings('hero', heroDraft);
-                      flash('Portada actualizada.');
-                      loadDashboard();
+                      runAction(() => api.updateSettings('hero', heroDraft), 'Portada actualizada.');
                     }}
                   >
                     <div className="field-grid">
@@ -1462,13 +1462,13 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                     Sección "El lugar" y visibilidad de bloques
                   </h2>
                   <form
-                    onSubmit={async (e) => {
+                    onSubmit={(e) => {
                       e.preventDefault();
-                      await api.updateSettings('about', aboutDraft);
-                      await api.updateSettings('sections', sectionsDraft);
-                      await api.updateSettings('footer', footerDraft);
-                      flash('Secciones y pie de página guardados.');
-                      loadDashboard();
+                      runAction(async () => {
+                        await api.updateSettings('about', aboutDraft);
+                        await api.updateSettings('sections', sectionsDraft);
+                        await api.updateSettings('footer', footerDraft);
+                      }, 'Secciones y pie de página guardados.');
                     }}
                   >
                     <div className="field"><label>Título sección El lugar</label><input className="input" value={aboutDraft.title || ''} onChange={(e) => setAboutDraft({ ...aboutDraft, title: e.target.value })} /></div>

@@ -5,6 +5,8 @@ import { broadcastEvent, eventsHandler } from '../realtime.js';
 
 const router = express.Router();
 
+const LOCAL_TZ = process.env.COWORKING_TZ || 'America/Montevideo';
+
 const DEFAULT_RULES = {
   openTime: '08:00',
   closeTime: '20:00',
@@ -19,6 +21,37 @@ const DEFAULT_RULES = {
   maxMonths: 12,
   openDays: [1, 2, 3, 4, 5, 6]
 };
+
+function getLocalNow() {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: LOCAL_TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).formatToParts(new Date());
+    const map = {};
+    for (const p of parts) map[p.type] = p.value;
+    const h = Number(map.hour) === 24 ? 0 : Number(map.hour);
+    const m = Number(map.minute) || 0;
+    return {
+      today: `${map.year}-${map.month}-${map.day}`,
+      nowMinutes: h * 60 + m
+    };
+  } catch {
+    const now = new Date();
+    const y = now.getFullYear();
+    const mo = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return {
+      today: `${y}-${mo}-${d}`,
+      nowMinutes: now.getHours() * 60 + now.getMinutes()
+    };
+  }
+}
 
 function safeJson(raw, fallback) {
   try {
@@ -139,6 +172,31 @@ export function resolveSpaceTimeRules(space, globalRules = {}) {
   };
 }
 
+function mapBookingsToUnits(overlappingBookings, totalUnits) {
+  const unitAssignments = new Map();
+  const unassigned = [];
+
+  for (const b of overlappingBookings) {
+    const uNum = Number(b.unit_number) || 0;
+    if (uNum >= 1 && uNum <= totalUnits && !unitAssignments.has(uNum)) {
+      unitAssignments.set(uNum, b);
+    } else {
+      unassigned.push(b);
+    }
+  }
+
+  for (const b of unassigned) {
+    for (let u = 1; u <= totalUnits; u++) {
+      if (!unitAssignments.has(u)) {
+        unitAssignments.set(u, b);
+        break;
+      }
+    }
+  }
+
+  return unitAssignments;
+}
+
 function computeUnitsForRange(space, rules, rangeStartDate, rangeEndDate, checkStartMin, checkEndMin) {
   const totalUnits = rules.simultaneousUnits;
   const prefix = getUnitPrefix(space.category);
@@ -171,28 +229,7 @@ function computeUnitsForRange(space, rules, rangeStartDate, rangeEndDate, checkS
     .all(space.id, rangeStartDate, rangeEndDate)
     .filter((bl) => timesOverlap(checkStartMin, checkEndMin, toMinutes(bl.start_time), toMinutes(bl.end_time)));
 
-  // Mapa de unidades ocupadas
-  const unitAssignments = new Map();
-  const unassigned = [];
-
-  for (const b of overlappingBookings) {
-    const uNum = Number(b.unit_number) || 0;
-    if (uNum >= 1 && uNum <= totalUnits && !unitAssignments.has(uNum)) {
-      unitAssignments.set(uNum, b);
-    } else {
-      unassigned.push(b);
-    }
-  }
-
-  for (const b of unassigned) {
-    for (let u = 1; u <= totalUnits; u++) {
-      if (!unitAssignments.has(u)) {
-        unitAssignments.set(u, b);
-        break;
-      }
-    }
-  }
-
+  const unitAssignments = mapBookingsToUnits(overlappingBookings, totalUnits);
   const isEntireSpaceBlocked = blocked.length > 0;
   const units = [];
 
@@ -228,7 +265,7 @@ function computeUnitsForRange(space, rules, rangeStartDate, rangeEndDate, checkS
         unitNumber: u,
         label: code,
         available: true,
-        statusText: 'Disponible ahora',
+        statusText: 'Disponible',
         occupiedUntil: null
       });
     }
@@ -243,14 +280,18 @@ function computeUnitsForRange(space, rules, rangeStartDate, rangeEndDate, checkS
 }
 
 function computeDayAvailability(space, date, rules, queryOpts = {}) {
+  const { today, nowMinutes } = getLocalNow();
+  const isPastDate = date < today;
+  const isToday = date === today;
   const dow = dayOfWeekIso(date);
-  const isDayOpen = rules.openDays.includes(dow);
+  const isDayOpen = !isPastDate && rules.openDays.includes(dow);
 
   const openMin = toMinutes(rules.openTime);
   const closeMin = toMinutes(rules.closeTime);
   const interval = rules.slotIntervalMinutes;
   const buffer = rules.bufferMinutes;
-  const units = rules.simultaneousUnits;
+  const totalUnits = rules.simultaneousUnits;
+  const requestedUnit = Number(queryOpts.unitNumber) || 0;
 
   const existingBookings = db
     .prepare(
@@ -277,6 +318,22 @@ function computeDayAvailability(space, date, rules, queryOpts = {}) {
   for (let startMin = openMin; startMin + interval <= closeMin; startMin += interval) {
     const endMin = startMin + interval;
 
+    if (isPastDate) {
+      slots.push({
+        start: fromMinutes(startMin),
+        end: fromMinutes(endMin),
+        startMin,
+        endMin,
+        available: false,
+        freeUnitNumbers: [],
+        remainingUnits: 0,
+        totalUnits,
+        maxDurationMinutes: 0,
+        reason: 'Fecha pasada'
+      });
+      continue;
+    }
+
     if (!isDayOpen) {
       slots.push({
         start: fromMinutes(startMin),
@@ -284,10 +341,27 @@ function computeDayAvailability(space, date, rules, queryOpts = {}) {
         startMin,
         endMin,
         available: false,
+        freeUnitNumbers: [],
         remainingUnits: 0,
-        totalUnits: units,
+        totalUnits,
         maxDurationMinutes: 0,
         reason: 'Cerrado'
+      });
+      continue;
+    }
+
+    if (isToday && startMin < nowMinutes) {
+      slots.push({
+        start: fromMinutes(startMin),
+        end: fromMinutes(endMin),
+        startMin,
+        endMin,
+        available: false,
+        freeUnitNumbers: [],
+        remainingUnits: 0,
+        totalUnits,
+        maxDurationMinutes: 0,
+        reason: 'Horario pasado'
       });
       continue;
     }
@@ -303,8 +377,9 @@ function computeDayAvailability(space, date, rules, queryOpts = {}) {
         startMin,
         endMin,
         available: false,
+        freeUnitNumbers: [],
         remainingUnits: 0,
-        totalUnits: units,
+        totalUnits,
         maxDurationMinutes: 0,
         reason: blockConflict.reason || 'Bloqueado'
       });
@@ -318,8 +393,15 @@ function computeDayAvailability(space, date, rules, queryOpts = {}) {
       return timesOverlap(startMin, endMin, bStart, bEnd);
     });
 
-    const remainingUnits = Math.max(0, units - overlappingBookings.length);
-    const available = remainingUnits > 0;
+    const assignedMap = mapBookingsToUnits(overlappingBookings, totalUnits);
+    const freeUnitNumbers = [];
+    for (let u = 1; u <= totalUnits; u++) {
+      if (!assignedMap.has(u)) freeUnitNumbers.push(u);
+    }
+
+    const available = requestedUnit >= 1 && requestedUnit <= totalUnits
+      ? freeUnitNumbers.includes(requestedUnit)
+      : freeUnitNumbers.length > 0;
 
     slots.push({
       start: fromMinutes(startMin),
@@ -327,31 +409,46 @@ function computeDayAvailability(space, date, rules, queryOpts = {}) {
       startMin,
       endMin,
       available,
-      remainingUnits,
-      totalUnits: units,
+      freeUnitNumbers,
+      remainingUnits: freeUnitNumbers.length,
+      totalUnits,
       reason: available ? null : 'Reservado'
     });
   }
 
+  // Calcular maxDurationMinutes garantizando que una MISMA unidad física permanezca libre todo el rango
   for (let i = 0; i < slots.length; i++) {
     if (!slots[i].available) {
       slots[i].maxDurationMinutes = 0;
       continue;
     }
-    let contiguous = 0;
-    for (let j = i; j < slots.length; j++) {
-      if (slots[j].available) {
-        contiguous += interval;
-      } else {
-        break;
+
+    const candidateUnits = requestedUnit >= 1 && requestedUnit <= totalUnits
+      ? [requestedUnit]
+      : slots[i].freeUnitNumbers;
+
+    let bestContiguous = 0;
+    for (const u of candidateUnits) {
+      let contiguousForUnit = 0;
+      for (let j = i; j < slots.length; j++) {
+        if (slots[j].freeUnitNumbers.includes(u)) {
+          contiguousForUnit += interval;
+        } else {
+          break;
+        }
       }
+      if (contiguousForUnit > bestContiguous) bestContiguous = contiguousForUnit;
     }
-    slots[i].maxDurationMinutes = Math.min(rules.maxDurationMinutes, contiguous);
+
+    slots[i].maxDurationMinutes = Math.min(rules.maxDurationMinutes, bestContiguous);
     if (slots[i].maxDurationMinutes < rules.minDurationMinutes) {
       slots[i].available = false;
       slots[i].reason = 'Franja menor al mínimo';
     }
   }
+
+  // Limpiar campo interno antes de devolver slots al cliente
+  const publicSlots = slots.map(({ freeUnitNumbers, ...rest }) => rest);
 
   // Calcular disponibilidad por unidad física para el rango solicitado
   const reqType = queryOpts.bookingType || (space.price_hour > 0 ? 'hourly' : space.price_day > 0 ? 'daily' : 'monthly');
@@ -361,7 +458,10 @@ function computeDayAvailability(space, date, rules, queryOpts = {}) {
   let checkEndMin = closeMin;
 
   if (reqType === 'hourly') {
-    checkStartMin = queryOpts.startTime ? toMinutes(queryOpts.startTime) : openMin;
+    const firstFreeSlot = slots.find((s) => s.available);
+    checkStartMin = queryOpts.startTime
+      ? toMinutes(queryOpts.startTime)
+      : (firstFreeSlot ? firstFreeSlot.startMin : openMin);
     const durMin = Number(queryOpts.durationMinutes) || rules.minDurationMinutes || 60;
     checkEndMin = checkStartMin + durMin;
   } else if (reqType === 'daily') {
@@ -372,11 +472,22 @@ function computeDayAvailability(space, date, rules, queryOpts = {}) {
 
   const unitBreakdown = computeUnitsForRange(space, rules, date, rangeEndDate, checkStartMin, checkEndMin);
 
-  const freeSlotsCount = slots.filter((s) => s.available).length;
+  const freeSlotsCount = publicSlots.filter((s) => s.available).length;
+  const totalSlotsCount = publicSlots.length;
+
+  // Para estado del día: en modo hourly / calendario, el día solo está 'full' si NO queda ningún slot libre
   let dayStatus = 'available';
-  if (!isDayOpen) dayStatus = 'closed';
-  else if (freeSlotsCount === 0 || unitBreakdown.availableUnitsCount === 0) dayStatus = 'full';
-  else if (freeSlotsCount < slots.length || unitBreakdown.availableUnitsCount < unitBreakdown.totalUnits) dayStatus = 'partial';
+  if (isPastDate) {
+    dayStatus = 'past';
+  } else if (!isDayOpen) {
+    dayStatus = 'closed';
+  } else if (reqType === 'daily' || reqType === 'monthly') {
+    if (unitBreakdown.availableUnitsCount === 0) dayStatus = 'full';
+    else if (unitBreakdown.availableUnitsCount < unitBreakdown.totalUnits) dayStatus = 'partial';
+  } else {
+    if (freeSlotsCount === 0) dayStatus = 'full';
+    else if (freeSlotsCount < totalSlotsCount || unitBreakdown.availableUnitsCount < unitBreakdown.totalUnits) dayStatus = 'partial';
+  }
 
   return {
     spaceId: space.id,
@@ -384,15 +495,15 @@ function computeDayAvailability(space, date, rules, queryOpts = {}) {
     rangeEndDate,
     isDayOpen,
     dayStatus,
-    dayAvailable: isDayOpen && unitBreakdown.availableUnitsCount > 0,
+    dayAvailable: isDayOpen && (reqType === 'hourly' ? freeSlotsCount > 0 : unitBreakdown.availableUnitsCount > 0),
     freeSlotsCount,
-    totalSlotsCount: slots.length,
+    totalSlotsCount,
     totalUnits: unitBreakdown.totalUnits,
     availableUnitsCount: unitBreakdown.availableUnitsCount,
     occupiedUnitsCount: unitBreakdown.occupiedUnitsCount,
     units: unitBreakdown.units,
     rules,
-    slots,
+    slots: publicSlots,
     occupied: [
       ...existingBookings.map((b) => ({
         unitNumber: b.unit_number || 1,
@@ -422,7 +533,7 @@ router.get('/events', eventsHandler);
 router.get('/bootstrap', (_req, res) => {
   const settings = getAllSettings();
   if (!settings.bookingRules) settings.bookingRules = DEFAULT_RULES;
-  const today = new Date().toISOString().slice(0, 10);
+  const { today } = getLocalNow();
 
   const spaces = db
     .prepare('SELECT * FROM spaces WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')
@@ -468,7 +579,8 @@ router.get('/bootstrap', (_req, res) => {
 /* ---------- Calendario mensual en tiempo real ---------- */
 router.get('/spaces/:id/calendar', (req, res) => {
   const spaceId = Number(req.params.id);
-  const month = String(req.query.month || new Date().toISOString().slice(0, 7)).trim();
+  const { today } = getLocalNow();
+  const month = String(req.query.month || today.slice(0, 7)).trim();
   if (!spaceId || !/^\d{4}-\d{2}$/.test(month)) {
     return res.status(400).json({ error: 'Parámetros de calendario inválidos (YYYY-MM).' });
   }
@@ -482,7 +594,6 @@ router.get('/spaces/:id/calendar', (req, res) => {
 
   const [year, mon] = month.split('-').map(Number);
   const daysInMonth = new Date(Date.UTC(year, mon, 0)).getUTCDate();
-  const today = new Date().toISOString().slice(0, 10);
 
   const days = [];
   for (let d = 1; d <= daysInMonth; d++) {
@@ -498,7 +609,7 @@ router.get('/spaces/:id/calendar', (req, res) => {
       });
       continue;
     }
-    const summary = computeDayAvailability(space, dateStr, rules);
+    const summary = computeDayAvailability(space, dateStr, rules, { bookingType: 'hourly' });
     days.push({
       date: dateStr,
       dayStatus: summary.dayStatus,
@@ -538,7 +649,8 @@ router.get('/spaces/:id/availability', (req, res) => {
     bookingType: req.query.booking_type,
     durationUnits: req.query.duration_units,
     startTime: req.query.start_time,
-    durationMinutes: req.query.duration_minutes
+    durationMinutes: req.query.duration_minutes,
+    unitNumber: req.query.unit_number
   });
 
   res.json({
@@ -547,7 +659,7 @@ router.get('/spaces/:id/availability', (req, res) => {
   });
 });
 
-/* ---------- Crear reserva con validación de puesto/unidad y horario en tiempo real ---------- */
+/* ---------- Crear reserva con validación atómica de puesto/unidad y horario ---------- */
 router.post('/bookings', optionalUser, (req, res) => {
   const {
     space_id,
@@ -574,6 +686,11 @@ router.post('/bookings', optionalUser, (req, res) => {
     return res.status(400).json({ error: 'Formato de fecha inválido.' });
   }
 
+  const { today, nowMinutes } = getLocalNow();
+  if (booking_date < today) {
+    return res.status(400).json({ error: 'No se pueden realizar reservas en fechas pasadas.' });
+  }
+
   const settings = getAllSettings();
   let totalPrice = 0;
   let resolvedSpaceId = null;
@@ -585,205 +702,246 @@ router.post('/bookings', optionalUser, (req, res) => {
   let resolvedDurationMinutes = Number(duration_minutes) || 60;
   let resolvedUnits = Math.max(1, Number(duration_units) || 1);
 
-  if (space_id) {
-    const rawSpace = db.prepare('SELECT * FROM spaces WHERE id = ? AND is_active = 1').get(Number(space_id));
-    if (!rawSpace) {
-      return res.status(404).json({ error: 'El espacio seleccionado no está disponible.' });
-    }
-    const space = parseSpace(rawSpace);
-    const rules = resolveSpaceTimeRules(space, settings.bookingRules);
-    resolvedSpaceId = space.id;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (space_id) {
+      const rawSpace = db.prepare('SELECT * FROM spaces WHERE id = ? AND is_active = 1').get(Number(space_id));
+      if (!rawSpace) {
+        db.exec('ROLLBACK');
+        return res.status(404).json({ error: 'El espacio seleccionado no está disponible.' });
+      }
+      const space = parseSpace(rawSpace);
+      const rules = resolveSpaceTimeRules(space, settings.bookingRules);
+      resolvedSpaceId = space.id;
 
-    if (Number(guests) > space.capacity && space.category !== 'escritorio_flexible') {
-      return res.status(400).json({ error: `La capacidad máxima de este espacio es de ${space.capacity} personas.` });
-    }
-
-    if (booking_type === 'hourly') {
-      if (req.body.end_time && !duration_minutes) {
-        resolvedDurationMinutes = toMinutes(req.body.end_time) - toMinutes(start_time);
+      if (Number(guests) > space.capacity && space.category !== 'escritorio_flexible') {
+        db.exec('ROLLBACK');
+        return res.status(400).json({ error: `La capacidad máxima de este espacio es de ${space.capacity} personas.` });
       }
 
-      if (resolvedDurationMinutes < rules.minDurationMinutes || resolvedDurationMinutes > rules.maxDurationMinutes) {
-        return res.status(400).json({
-          error: `La duración debe estar entre ${rules.minDurationMinutes} y ${rules.maxDurationMinutes} minutos.`
-        });
-      }
-
-      const startMin = toMinutes(start_time);
-      const endMin = startMin + resolvedDurationMinutes;
-      const openMin = toMinutes(rules.openTime);
-      const closeMin = toMinutes(rules.closeTime);
-
-      if (startMin < openMin || endMin > closeMin) {
-        return res.status(400).json({
-          error: `El horario debe estar dentro del rango habilitado (${rules.openTime} a ${rules.closeTime}).`
-        });
-      }
-
-      resolvedStart = fromMinutes(startMin);
-      resolvedEnd = fromMinutes(endMin);
-      resolvedEndDate = booking_date;
-
-      const dayAvail = computeDayAvailability(space, booking_date, rules, {
-        bookingType: 'hourly',
-        startTime: resolvedStart,
-        durationMinutes: resolvedDurationMinutes
-      });
-
-      if (!dayAvail.isDayOpen) {
-        return res.status(409).json({ error: 'El espacio permanece cerrado en el día seleccionado.' });
-      }
-
-      const freeUnits = dayAvail.units.filter((u) => u.available);
-      if (freeUnits.length === 0) {
-        return res.status(409).json({
-          error: 'No quedan puestos o unidades disponibles en ese horario. Elegí otra franja.'
-        });
-      }
-
-      if (unit_number) {
-        const chosen = freeUnits.find((u) => u.unitNumber === Number(unit_number));
-        if (!chosen) {
-          return res.status(409).json({ error: 'El puesto/unidad seleccionado acaba de ocuparse. Elegí otro disponible.' });
+      if (booking_type === 'hourly') {
+        if (req.body.end_time && !duration_minutes) {
+          resolvedDurationMinutes = toMinutes(req.body.end_time) - toMinutes(start_time);
         }
-        resolvedUnitNumber = chosen.unitNumber;
-      } else {
-        resolvedUnitNumber = freeUnits[0].unitNumber;
-      }
 
-      totalPrice = Number(((resolvedDurationMinutes / 60) * (space.price_hour || 0)).toFixed(2));
-    } else if (booking_type === 'daily') {
-      if (resolvedUnits < rules.minDays || resolvedUnits > rules.maxDays) {
-        return res.status(400).json({
-          error: `La cantidad de días debe estar entre ${rules.minDays} y ${rules.maxDays}.`
-        });
-      }
-
-      resolvedStart = rules.openTime;
-      resolvedEnd = rules.closeTime;
-      resolvedEndDate = addDaysIso(booking_date, resolvedUnits - 1);
-      resolvedDurationMinutes = (toMinutes(rules.closeTime) - toMinutes(rules.openTime)) * resolvedUnits;
-
-      const dayAvail = computeDayAvailability(space, booking_date, rules, {
-        bookingType: 'daily',
-        durationUnits: resolvedUnits
-      });
-
-      if (!dayAvail.isDayOpen) {
-        return res.status(409).json({ error: `El día ${booking_date} el coworking permanece cerrado.` });
-      }
-
-      const freeUnits = dayAvail.units.filter((u) => u.available);
-      if (freeUnits.length === 0) {
-        return res.status(409).json({ error: 'No hay puestos/unidades libres para todo ese rango de días.' });
-      }
-
-      if (unit_number) {
-        const chosen = freeUnits.find((u) => u.unitNumber === Number(unit_number));
-        if (!chosen) {
-          return res.status(409).json({ error: 'El puesto seleccionado no está libre en esas fechas.' });
+        if (resolvedDurationMinutes < rules.minDurationMinutes || resolvedDurationMinutes > rules.maxDurationMinutes) {
+          db.exec('ROLLBACK');
+          return res.status(400).json({
+            error: `La duración debe estar entre ${rules.minDurationMinutes} y ${rules.maxDurationMinutes} minutos.`
+          });
         }
-        resolvedUnitNumber = chosen.unitNumber;
-      } else {
-        resolvedUnitNumber = freeUnits[0].unitNumber;
-      }
 
-      totalPrice = Number((resolvedUnits * (space.price_day || 0)).toFixed(2));
-    } else if (booking_type === 'monthly') {
-      if (resolvedUnits < rules.minMonths || resolvedUnits > rules.maxMonths) {
-        return res.status(400).json({
-          error: `La cantidad de meses debe estar entre ${rules.minMonths} y ${rules.maxMonths}.`
-        });
-      }
-      resolvedStart = rules.openTime;
-      resolvedEnd = rules.closeTime;
-      resolvedEndDate = addDaysIso(booking_date, resolvedUnits * 30);
+        const startMin = toMinutes(start_time);
+        const endMin = startMin + resolvedDurationMinutes;
+        const openMin = toMinutes(rules.openTime);
+        const closeMin = toMinutes(rules.closeTime);
 
-      const dayAvail = computeDayAvailability(space, booking_date, rules, {
-        bookingType: 'monthly',
-        durationUnits: resolvedUnits
-      });
-
-      const freeUnits = dayAvail.units.filter((u) => u.available);
-      if (freeUnits.length === 0) {
-        return res.status(409).json({ error: 'Todas las unidades de este espacio están ocupadas en ese período.' });
-      }
-
-      if (unit_number) {
-        const chosen = freeUnits.find((u) => u.unitNumber === Number(unit_number));
-        if (!chosen) {
-          return res.status(409).json({ error: 'La unidad seleccionada ya está reservada en ese período.' });
+        if (startMin < openMin || endMin > closeMin) {
+          db.exec('ROLLBACK');
+          return res.status(400).json({
+            error: `El horario debe estar dentro del rango habilitado (${rules.openTime} a ${rules.closeTime}).`
+          });
         }
-        resolvedUnitNumber = chosen.unitNumber;
-      } else {
-        resolvedUnitNumber = freeUnits[0].unitNumber;
+
+        if (booking_date === today && startMin < nowMinutes) {
+          db.exec('ROLLBACK');
+          return res.status(400).json({
+            error: 'El horario seleccionado ya pasó. Elegí un horario posterior.'
+          });
+        }
+
+        resolvedStart = fromMinutes(startMin);
+        resolvedEnd = fromMinutes(endMin);
+        resolvedEndDate = booking_date;
+
+        const dayAvail = computeDayAvailability(space, booking_date, rules, {
+          bookingType: 'hourly',
+          startTime: resolvedStart,
+          durationMinutes: resolvedDurationMinutes
+        });
+
+        if (!dayAvail.isDayOpen) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({ error: 'El espacio permanece cerrado en el día seleccionado.' });
+        }
+
+        const freeUnits = dayAvail.units.filter((u) => u.available);
+        if (freeUnits.length === 0) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({
+            error: 'No quedan puestos o unidades disponibles en ese horario. Elegí otra franja.'
+          });
+        }
+
+        if (unit_number) {
+          const chosen = freeUnits.find((u) => u.unitNumber === Number(unit_number));
+          if (!chosen) {
+            db.exec('ROLLBACK');
+            return res.status(409).json({ error: 'El puesto/unidad seleccionado acaba de ocuparse. Elegí otro disponible.' });
+          }
+          resolvedUnitNumber = chosen.unitNumber;
+        } else {
+          resolvedUnitNumber = freeUnits[0].unitNumber;
+        }
+
+        totalPrice = Number(((resolvedDurationMinutes / 60) * (space.price_hour || 0)).toFixed(2));
+      } else if (booking_type === 'daily') {
+        if (resolvedUnits < rules.minDays || resolvedUnits > rules.maxDays) {
+          db.exec('ROLLBACK');
+          return res.status(400).json({
+            error: `La cantidad de días debe estar entre ${rules.minDays} y ${rules.maxDays}.`
+          });
+        }
+
+        resolvedStart = rules.openTime;
+        resolvedEnd = rules.closeTime;
+        resolvedEndDate = addDaysIso(booking_date, resolvedUnits - 1);
+        resolvedDurationMinutes = (toMinutes(rules.closeTime) - toMinutes(rules.openTime)) * resolvedUnits;
+
+        // Validar que todos los días del rango estén abiertos
+        for (let d = 0; d < resolvedUnits; d++) {
+          const checkDate = addDaysIso(booking_date, d);
+          if (!rules.openDays.includes(dayOfWeekIso(checkDate))) {
+            db.exec('ROLLBACK');
+            return res.status(409).json({ error: `El día ${checkDate} el coworking permanece cerrado.` });
+          }
+        }
+
+        const dayAvail = computeDayAvailability(space, booking_date, rules, {
+          bookingType: 'daily',
+          durationUnits: resolvedUnits
+        });
+
+        const freeUnits = dayAvail.units.filter((u) => u.available);
+        if (freeUnits.length === 0) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({ error: 'No hay puestos/unidades libres para todo ese rango de días.' });
+        }
+
+        if (unit_number) {
+          const chosen = freeUnits.find((u) => u.unitNumber === Number(unit_number));
+          if (!chosen) {
+            db.exec('ROLLBACK');
+            return res.status(409).json({ error: 'El puesto seleccionado no está libre en esas fechas.' });
+          }
+          resolvedUnitNumber = chosen.unitNumber;
+        } else {
+          resolvedUnitNumber = freeUnits[0].unitNumber;
+        }
+
+        totalPrice = Number((resolvedUnits * (space.price_day || 0)).toFixed(2));
+      } else if (booking_type === 'monthly') {
+        if (resolvedUnits < rules.minMonths || resolvedUnits > rules.maxMonths) {
+          db.exec('ROLLBACK');
+          return res.status(400).json({
+            error: `La cantidad de meses debe estar entre ${rules.minMonths} y ${rules.maxMonths}.`
+          });
+        }
+        resolvedStart = rules.openTime;
+        resolvedEnd = rules.closeTime;
+        resolvedEndDate = addDaysIso(booking_date, resolvedUnits * 30);
+
+        const dayAvail = computeDayAvailability(space, booking_date, rules, {
+          bookingType: 'monthly',
+          durationUnits: resolvedUnits
+        });
+
+        const freeUnits = dayAvail.units.filter((u) => u.available);
+        if (freeUnits.length === 0) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({ error: 'Todas las unidades de este espacio están ocupadas en ese período.' });
+        }
+
+        if (unit_number) {
+          const chosen = freeUnits.find((u) => u.unitNumber === Number(unit_number));
+          if (!chosen) {
+            db.exec('ROLLBACK');
+            return res.status(409).json({ error: 'La unidad seleccionada ya está reservada en ese período.' });
+          }
+          resolvedUnitNumber = chosen.unitNumber;
+        } else {
+          resolvedUnitNumber = freeUnits[0].unitNumber;
+        }
+
+        totalPrice = Number((resolvedUnits * (space.price_month || 0)).toFixed(2));
       }
-
-      totalPrice = Number((resolvedUnits * (space.price_month || 0)).toFixed(2));
     }
-  }
 
-  if (plan_id) {
-    const plan = db.prepare('SELECT * FROM plans WHERE id = ? AND is_active = 1').get(Number(plan_id));
-    if (!plan) {
-      return res.status(404).json({ error: 'El plan seleccionado no existe.' });
+    if (plan_id) {
+      const plan = db.prepare('SELECT * FROM plans WHERE id = ? AND is_active = 1').get(Number(plan_id));
+      if (!plan) {
+        db.exec('ROLLBACK');
+        return res.status(404).json({ error: 'El plan seleccionado no existe.' });
+      }
+      resolvedPlanId = plan.id;
+      // Solo usar el precio del plan si la modalidad coincide (no cuando el usuario eligió por hora en un espacio)
+      if (!resolvedSpaceId || booking_type !== 'hourly') {
+        totalPrice = Number(((plan.price || 0) * resolvedUnits).toFixed(2));
+      }
     }
-    resolvedPlanId = plan.id;
-    totalPrice = Number(((plan.price || 0) * resolvedUnits).toFixed(2));
+
+    if (!resolvedSpaceId && !resolvedPlanId) {
+      db.exec('ROLLBACK');
+      return res.status(400).json({ error: 'Debe seleccionar un espacio o plan.' });
+    }
+
+    const refCode = `CW-${Math.floor(1000 + Math.random() * 9000)}-${Date.now().toString().slice(-3)}`;
+
+    let resolvedUserId = req.user?.id || null;
+    if (!resolvedUserId && customer_email) {
+      const matchedUser = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(customer_email.trim().toLowerCase());
+      if (matchedUser) resolvedUserId = matchedUser.id;
+    }
+
+    const info = db
+      .prepare(
+        `INSERT INTO bookings (
+          reference_code, user_id, space_id, plan_id, unit_number, customer_name, customer_email, customer_phone,
+          company_name, booking_type, booking_date, end_date, start_time, end_time,
+          duration_minutes, duration_units, guests, total_price, status, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+      )
+      .run(
+        refCode,
+        resolvedUserId,
+        resolvedSpaceId,
+        resolvedPlanId,
+        resolvedUnitNumber,
+        customer_name.trim(),
+        customer_email.trim(),
+        customer_phone.trim(),
+        company_name.trim(),
+        booking_type,
+        booking_date,
+        resolvedEndDate,
+        resolvedStart,
+        resolvedEnd,
+        resolvedDurationMinutes,
+        resolvedUnits,
+        Math.max(1, Number(guests) || 1),
+        totalPrice,
+        notes.trim()
+      );
+
+    const created = db.prepare('SELECT * FROM bookings WHERE id = ?').get(info.lastInsertRowid);
+    db.exec('COMMIT');
+
+    broadcastEvent('calendar_updated', {
+      action: 'booking_created',
+      spaceId: resolvedSpaceId,
+      unitNumber: resolvedUnitNumber,
+      date: booking_date
+    });
+
+    res.status(201).json({ booking: created });
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore rollback error
+    }
+    res.status(500).json({ error: err.message || 'No se pudo registrar la reserva.' });
   }
-
-  if (!resolvedSpaceId && !resolvedPlanId) {
-    return res.status(400).json({ error: 'Debe seleccionar un espacio o plan.' });
-  }
-
-  const refCode = `CW-${Math.floor(1000 + Math.random() * 9000)}-${Date.now().toString().slice(-3)}`;
-
-  let resolvedUserId = req.user?.id || null;
-  if (!resolvedUserId && customer_email) {
-    const matchedUser = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(customer_email.trim().toLowerCase());
-    if (matchedUser) resolvedUserId = matchedUser.id;
-  }
-
-  const info = db
-    .prepare(
-      `INSERT INTO bookings (
-        reference_code, user_id, space_id, plan_id, unit_number, customer_name, customer_email, customer_phone,
-        company_name, booking_type, booking_date, end_date, start_time, end_time,
-        duration_minutes, duration_units, guests, total_price, status, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
-    )
-    .run(
-      refCode,
-      resolvedUserId,
-      resolvedSpaceId,
-      resolvedPlanId,
-      resolvedUnitNumber,
-      customer_name.trim(),
-      customer_email.trim(),
-      customer_phone.trim(),
-      company_name.trim(),
-      booking_type,
-      booking_date,
-      resolvedEndDate,
-      resolvedStart,
-      resolvedEnd,
-      resolvedDurationMinutes,
-      resolvedUnits,
-      Math.max(1, Number(guests) || 1),
-      totalPrice,
-      notes.trim()
-    );
-
-  const created = db.prepare('SELECT * FROM bookings WHERE id = ?').get(info.lastInsertRowid);
-
-  broadcastEvent('calendar_updated', {
-    action: 'booking_created',
-    spaceId: resolvedSpaceId,
-    unitNumber: resolvedUnitNumber,
-    date: booking_date
-  });
-
-  res.status(201).json({ booking: created });
 });
 
 router.post('/inquiries', (req, res) => {

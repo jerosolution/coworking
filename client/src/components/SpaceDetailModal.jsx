@@ -1,10 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { api, formatDurationLabel, getSavedUser, subscribeRealtime } from '../api/client';
-
-function todayIso() {
-  return new Date().toISOString().slice(0, 10);
-}
+import { api, formatDurationLabel, getSavedUser, localTodayIso, subscribeRealtime } from '../api/client';
 
 function toMinutes(hhmm) {
   const [h, m] = String(hhmm || '00:00').split(':').map(Number);
@@ -12,8 +8,9 @@ function toMinutes(hhmm) {
 }
 
 function fromMinutes(total) {
-  const h = Math.floor(total / 60);
-  const m = total % 60;
+  const clamped = Math.max(0, Math.min(24 * 60, Math.round(total)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
@@ -59,14 +56,14 @@ export default function SpaceDetailModal({
     return availableModes[0]?.id || 'daily';
   });
 
-  const [date, setDate] = useState(initialSelection?.date || todayIso());
+  const [date, setDate] = useState(initialSelection?.date || localTodayIso());
   const [dayData, setDayData] = useState(null);
   const [calendarDays, setCalendarDays] = useState([]);
   const [selectedStart, setSelectedStart] = useState(initialSelection?.startTime || '09:00');
   const [durationMinutes, setDurationMinutes] = useState(initialSelection?.durationMinutes || 120);
   const [durationUnits, setDurationUnits] = useState(1);
   const [selectedUnitNumber, setSelectedUnitNumber] = useState(1);
-  const [loadingSlots, setLoadingSlots] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   const [form, setForm] = useState({
     customer_name: savedUser?.name || '',
@@ -81,23 +78,39 @@ export default function SpaceDetailModal({
   const [error, setError] = useState('');
   const [createdBooking, setCreatedBooking] = useState(null);
 
+  const availReqRef = useRef(0);
+  const calReqRef = useRef(0);
+  const monthStr = date.slice(0, 7);
+
+  // Cargar tira de días del mes SOLO cuando cambia el espacio o el mes (no en cada clic de hora)
+  const loadMonthStrip = useCallback(() => {
+    if (!space) return;
+    const reqId = ++calReqRef.current;
+    api
+      .getSpaceCalendar(space.id, monthStr)
+      .then((cal) => {
+        if (reqId !== calReqRef.current) return;
+        setCalendarDays((cal.days || []).filter((d) => d.dayStatus !== 'past').slice(0, 14));
+      })
+      .catch(() => {});
+  }, [space, monthStr]);
+
+  // Cargar disponibilidad del día sin desmontar la grilla existente y protegiendo contra respuestas viejas
   const loadAvailability = useCallback(() => {
     if (!space) return;
-    setLoadingSlots(true);
-    const monthStr = date.slice(0, 7);
+    const reqId = ++availReqRef.current;
 
-    Promise.all([
-      api.getAvailability(space.id, date, {
+    api
+      .getAvailability(space.id, date, {
         booking_type: bookingType,
         duration_units: durationUnits,
-        start_time: selectedStart,
-        duration_minutes: durationMinutes
-      }),
-      api.getSpaceCalendar(space.id, monthStr)
-    ])
-      .then(([res, cal]) => {
+        start_time: bookingType === 'hourly' ? selectedStart : undefined,
+        duration_minutes: bookingType === 'hourly' ? durationMinutes : undefined
+      })
+      .then((res) => {
+        if (reqId !== availReqRef.current) return;
         setDayData(res);
-        setCalendarDays((cal.days || []).filter((d) => d.dayStatus !== 'past').slice(0, 14));
+        setInitialLoading(false);
 
         const allowed = res.rules?.allowedDurationsMinutes || [60];
         setDurationMinutes((prev) => (allowed.includes(Number(prev)) ? Number(prev) : allowed[0] || 60));
@@ -114,16 +127,18 @@ export default function SpaceDetailModal({
           const ok = (res.slots || []).find((s) => s.start === prev && s.available);
           if (ok) return prev;
           const firstFree = (res.slots || []).find((s) => s.available);
-          return firstFree ? firstFree.start : prev;
+          return firstFree ? firstFree.start : '';
         });
       })
       .catch(() => {
-        setDayData(null);
-      })
-      .finally(() => {
-        setLoadingSlots(false);
+        if (reqId !== availReqRef.current) return;
+        setInitialLoading(false);
       });
   }, [space, date, bookingType, durationUnits, selectedStart, durationMinutes]);
+
+  useEffect(() => {
+    loadMonthStrip();
+  }, [loadMonthStrip]);
 
   useEffect(() => {
     loadAvailability();
@@ -133,10 +148,11 @@ export default function SpaceDetailModal({
     const unsub = subscribeRealtime((evt) => {
       if (evt.type === 'calendar_updated' || evt.type === 'settings_updated') {
         loadAvailability();
+        loadMonthStrip();
       }
     });
     return unsub;
-  }, [loadAvailability]);
+  }, [loadAvailability, loadMonthStrip]);
 
   const rules = dayData?.rules || {
     openTime: '08:00',
@@ -153,27 +169,45 @@ export default function SpaceDetailModal({
 
   const slots = dayData?.slots || [];
   const units = dayData?.units || [];
-  const activeSlot = slots.find((s) => s.start === selectedStart);
-  const maxFromSelected = activeSlot?.maxDurationMinutes || rules.maxDurationMinutes;
+  const activeSlot = slots.find((s) => s.start === selectedStart && s.available);
+  const maxFromSelected = activeSlot ? activeSlot.maxDurationMinutes : 0;
   const hasAvailableUnit = units.some((u) => u.available);
+
+  // Ajustar duración automáticamente si el usuario elige una hora con menos tiempo disponible hasta el cierre o próxima reserva
+  useEffect(() => {
+    if (bookingType !== 'hourly' || !activeSlot) return;
+    if (Number(durationMinutes) > activeSlot.maxDurationMinutes && activeSlot.maxDurationMinutes > 0) {
+      const valid = (rules.allowedDurationsMinutes || []).filter((m) => m <= activeSlot.maxDurationMinutes);
+      if (valid.length > 0) {
+        setDurationMinutes(valid[valid.length - 1]);
+      }
+    }
+  }, [bookingType, selectedStart, activeSlot, durationMinutes, rules.allowedDurationsMinutes]);
 
   function computeEndTime(start, mins) {
     return fromMinutes(toMinutes(start) + Number(mins));
   }
 
   function estimatedTotal() {
-    if (plan && !initialSpace) return Number(((plan.price || 0) * durationUnits).toFixed(2));
+    if (plan && !initialSpace && bookingType !== 'hourly') {
+      return Number(((plan.price || 0) * durationUnits).toFixed(2));
+    }
     if (!space) return 0;
     if (bookingType === 'hourly') return Number(((space.price_hour || 0) * (durationMinutes / 60)).toFixed(2));
     if (bookingType === 'daily') return Number(((space.price_day || 0) * durationUnits).toFixed(2));
     return Number(((space.price_month || 0) * durationUnits).toFixed(2));
   }
 
+  const canSubmit =
+    !submitting &&
+    hasAvailableUnit &&
+    (bookingType !== 'hourly' || Boolean(activeSlot && Number(durationMinutes) <= activeSlot.maxDurationMinutes));
+
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
-    if (!hasAvailableUnit) {
-      setError('No hay unidades libres en esa fecha u horario.');
+    if (!canSubmit) {
+      setError('No hay disponibilidad para la fecha u horario seleccionado.');
       return;
     }
     setSubmitting(true);
@@ -203,8 +237,8 @@ export default function SpaceDetailModal({
 
   const title = plan ? `${plan.name} — ${space?.name || ''}` : space?.name;
   const cover = space?.images?.[0] || '/images/hero-lounge.jpg';
-  const startMin = toMinutes(selectedStart);
-  const endMin = startMin + Number(durationMinutes);
+  const startMin = activeSlot ? toMinutes(selectedStart) : 0;
+  const endMin = activeSlot ? startMin + Number(durationMinutes) : 0;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -376,7 +410,7 @@ export default function SpaceDetailModal({
                               >
                                 <div>{d.date.slice(8, 10)}/{d.date.slice(5, 7)}</div>
                                 <div style={{ fontSize: '0.62rem', opacity: 0.85 }}>
-                                  {isClosedOrFull ? 'Ocup.' : `${d.availableUnitsCount ?? d.freeSlotsCount} lib.`}
+                                  {isClosedOrFull ? 'Ocup.' : `${d.freeSlotsCount} hor.`}
                                 </div>
                               </button>
                             );
@@ -410,7 +444,7 @@ export default function SpaceDetailModal({
                     <input
                       type="date"
                       className="input"
-                      min={todayIso()}
+                      min={localTodayIso()}
                       value={date}
                       onChange={(e) => setDate(e.target.value)}
                       required
@@ -436,13 +470,13 @@ export default function SpaceDetailModal({
                     </label>
                     <div className="duration-pills">
                       {(rules.allowedDurationsMinutes || []).map((mins) => {
-                        const disabled = activeSlot && mins > maxFromSelected;
+                        const disabled = !activeSlot || mins > maxFromSelected;
                         return (
                           <button
                             key={mins}
                             type="button"
                             disabled={disabled}
-                            className={`duration-pill ${Number(durationMinutes) === mins ? 'active' : ''}`}
+                            className={`duration-pill ${Number(durationMinutes) === mins && !disabled ? 'active' : ''}`}
                             onClick={() => setDurationMinutes(mins)}
                           >
                             {formatDurationLabel(mins)}
@@ -452,19 +486,23 @@ export default function SpaceDetailModal({
                     </div>
 
                     <label className="eyebrow" style={{ display: 'block', marginBottom: '6px' }}>
-                      Horario ({selectedStart} – {computeEndTime(selectedStart, durationMinutes)})
+                      {activeSlot
+                        ? `Horario (${selectedStart} – ${computeEndTime(selectedStart, durationMinutes)})`
+                        : 'Horarios'}
                     </label>
 
-                    {loadingSlots ? (
+                    {initialLoading && !dayData ? (
                       <p style={{ fontSize: '0.85rem', color: 'var(--ink-muted)' }}>Cargando horarios...</p>
                     ) : !dayData?.isDayOpen ? (
                       <div className="alert alert-err">Cerrado en esta fecha.</div>
+                    ) : (dayData?.freeSlotsCount ?? 0) === 0 ? (
+                      <div className="alert alert-err">Sin horarios disponibles en esta fecha.</div>
                     ) : (
                       <div className="slots-grid">
                         {slots.map((slot) => {
                           const sMin = toMinutes(slot.start);
-                          const isStart = selectedStart === slot.start;
-                          const inRange = activeSlot?.available && sMin >= startMin && sMin < endMin;
+                          const isStart = activeSlot && selectedStart === slot.start;
+                          const inRange = activeSlot && sMin >= startMin && sMin < endMin;
                           return (
                             <button
                               key={slot.start}
@@ -472,6 +510,7 @@ export default function SpaceDetailModal({
                               disabled={!slot.available}
                               className={`slot-btn ${isStart ? 'selected' : inRange ? 'in-range' : ''}`}
                               onClick={() => setSelectedStart(slot.start)}
+                              title={slot.reason || `Disponible (máx. ${formatDurationLabel(slot.maxDurationMinutes)})`}
                             >
                               {slot.start}
                             </button>
@@ -571,7 +610,7 @@ export default function SpaceDetailModal({
                       {currencySymbol}{estimatedTotal()}
                     </strong>
                   </div>
-                  <button type="submit" className="btn btn-accent" disabled={submitting || !hasAvailableUnit}>
+                  <button type="submit" className="btn btn-accent" disabled={!canSubmit}>
                     {submitting ? 'Reservando...' : 'Reservar'}
                   </button>
                 </div>

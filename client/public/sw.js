@@ -1,4 +1,4 @@
-const CACHE_NAME = 'coworking-pwa-v1';
+const CACHE_NAME = 'coworking-pwa-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -27,8 +27,8 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // Nunca interceptar API ni stream SSE en tiempo real
-  if (request.method !== 'GET' || url.pathname.startsWith('/api/')) {
+  // Nunca interceptar API, stream SSE ni imágenes subidas dinámicamente
+  if (request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/')) {
     return;
   }
 
@@ -46,7 +46,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate para recursos estáticos e imágenes
+  // Stale-while-revalidate para recursos estáticos
   event.respondWith(
     caches.match(request).then((cached) => {
       const fetched = fetch(request)

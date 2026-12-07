@@ -24,16 +24,23 @@ const storage = multer.diskStorage({
   }
 });
 
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif']);
+
 const upload = multer({
   storage,
   limits: { fileSize: 8 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    if (!file.mimetype.startsWith('image/')) {
-      return cb(new Error('Solo se permiten archivos de imagen.'));
+    if (!ALLOWED_IMAGE_MIMES.has(file.mimetype)) {
+      return cb(new Error('Solo se permiten imágenes JPG, PNG, WEBP o AVIF.'));
     }
     cb(null, true);
   }
 });
+
+function toMinutes(hhmm) {
+  const [h, m] = String(hhmm || '00:00').split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
 
 const router = express.Router();
 
@@ -191,11 +198,16 @@ router.get('/dashboard', (_req, res) => {
 
 /* ---------- Subida de imágenes ---------- */
 
-router.post('/upload', upload.single('image'), (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ error: 'No se recibió ninguna imagen.' });
-  }
-  res.status(201).json({ url: `/uploads/${req.file.filename}` });
+router.post('/upload', (req, res) => {
+  upload.single('image')(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ error: err.message || 'Error al subir la imagen.' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'No se recibió ninguna imagen.' });
+    }
+    res.status(201).json({ url: `/uploads/${req.file.filename}` });
+  });
 });
 
 /* ---------- Configuración CMS y Reglas de Tiempo ---------- */
@@ -497,6 +509,38 @@ router.post('/bookings', (req, res) => {
   if (!b.customer_name?.trim() || !b.customer_email?.trim() || !b.booking_date) {
     return res.status(400).json({ error: 'Cliente, email y fecha son obligatorios.' });
   }
+
+  const startTime = b.start_time || '09:00';
+  const endTime = b.end_time || '18:00';
+  const startMin = toMinutes(startTime);
+  const endMin = toMinutes(endTime);
+  if (endMin <= startMin) {
+    return res.status(400).json({ error: 'La hora de fin debe ser posterior a la hora de inicio.' });
+  }
+
+  const spaceId = b.space_id ? Number(b.space_id) : null;
+  const unitNum = Math.max(1, Number(b.unit_number) || 1);
+  const computedDuration = Math.max(15, endMin - startMin);
+
+  if (spaceId) {
+    const existing = db
+      .prepare(
+        `SELECT id, start_time, end_time, booking_type FROM bookings
+         WHERE space_id = ? AND unit_number = ? AND status IN ('pending', 'confirmed')
+           AND (booking_date = ? OR (end_date != '' AND booking_date <= ? AND end_date >= ?))`
+      )
+      .all(spaceId, unitNum, b.booking_date, b.booking_date, b.booking_date);
+
+    const hasConflict = existing.some((ex) => {
+      if (ex.booking_type === 'daily' || ex.booking_type === 'monthly') return true;
+      return startMin < toMinutes(ex.end_time) && toMinutes(ex.start_time) < endMin;
+    });
+
+    if (hasConflict) {
+      return res.status(409).json({ error: `La unidad #${unitNum} ya tiene una reserva superpuesta en ese horario.` });
+    }
+  }
+
   const refCode = `CW-${Math.floor(1000 + Math.random() * 9000)}-${Date.now().toString().slice(-3)}`;
   const info = db
     .prepare(
@@ -508,19 +552,19 @@ router.post('/bookings', (req, res) => {
     )
     .run(
       refCode,
-      b.space_id ? Number(b.space_id) : null,
+      spaceId,
       b.plan_id ? Number(b.plan_id) : null,
-      Math.max(1, Number(b.unit_number) || 1),
+      unitNum,
       b.customer_name.trim(),
       b.customer_email.trim(),
       b.customer_phone || '',
       b.company_name || '',
-      b.booking_type || 'daily',
+      b.booking_type || 'hourly',
       b.booking_date,
       b.end_date || b.booking_date,
-      b.start_time || '09:00',
-      b.end_time || '18:00',
-      Number(b.duration_minutes) || 60,
+      startTime,
+      endTime,
+      Number(b.duration_minutes) || computedDuration,
       Number(b.duration_units) || 1,
       Number(b.guests) || 1,
       Number(b.total_price) || 0,
@@ -540,14 +584,28 @@ router.patch('/bookings/:id', (req, res) => {
   if (!ex) return res.status(404).json({ error: 'Reserva no encontrada.' });
 
   const { status, admin_notes, booking_date, start_time, end_time, total_price } = req.body || {};
+  const nextDate = booking_date ?? ex.booking_date;
+  const nextStart = start_time ?? ex.start_time;
+  const nextEnd = end_time ?? ex.end_time;
+  const nextDuration =
+    start_time || end_time
+      ? Math.max(15, toMinutes(nextEnd) - toMinutes(nextStart))
+      : ex.duration_minutes;
+  const nextEndDate =
+    booking_date && (!ex.end_date || ex.end_date === ex.booking_date)
+      ? booking_date
+      : ex.end_date;
+
   db.prepare(
-    `UPDATE bookings SET status = ?, admin_notes = ?, booking_date = ?, start_time = ?, end_time = ?, total_price = ? WHERE id = ?`
+    `UPDATE bookings SET status = ?, admin_notes = ?, booking_date = ?, end_date = ?, start_time = ?, end_time = ?, duration_minutes = ?, total_price = ? WHERE id = ?`
   ).run(
     status ?? ex.status,
     admin_notes ?? ex.admin_notes,
-    booking_date ?? ex.booking_date,
-    start_time ?? ex.start_time,
-    end_time ?? ex.end_time,
+    nextDate,
+    nextEndDate,
+    nextStart,
+    nextEnd,
+    nextDuration,
     total_price !== undefined ? Number(total_price) : ex.total_price,
     id
   );

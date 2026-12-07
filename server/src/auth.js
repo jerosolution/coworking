@@ -1,6 +1,31 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const TOKEN_SECRET = process.env.COWORKING_JWT_SECRET || 'atelier-mesa-local-dev-secret-change-in-prod';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const dataDir = path.resolve(__dirname, '../data');
+fs.mkdirSync(dataDir, { recursive: true });
+
+function loadOrCreateSecret() {
+  if (process.env.COWORKING_JWT_SECRET && process.env.COWORKING_JWT_SECRET.length >= 16) {
+    return process.env.COWORKING_JWT_SECRET;
+  }
+  const secretFile = path.join(dataDir, '.jwt_secret');
+  try {
+    if (fs.existsSync(secretFile)) {
+      const existing = fs.readFileSync(secretFile, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const generated = crypto.randomBytes(48).toString('hex');
+    fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(48).toString('hex');
+  }
+}
+
+const TOKEN_SECRET = loadOrCreateSecret();
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 días
 
 export function hashPassword(password) {

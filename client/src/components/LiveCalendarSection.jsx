@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { api, formatDurationLabel, subscribeRealtime } from '../api/client';
+import { api, formatDurationLabel, localTodayIso, subscribeRealtime } from '../api/client';
 
 const MONTH_NAMES = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -9,18 +9,15 @@ const MONTH_NAMES = [
 
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
-function todayIso() {
-  return new Date().toISOString().slice(0, 10);
-}
-
 function toMinutes(hhmm) {
   const [h, m] = String(hhmm || '00:00').split(':').map(Number);
   return (h || 0) * 60 + (m || 0);
 }
 
 function fromMinutes(total) {
-  const h = Math.floor(total / 60);
-  const m = total % 60;
+  const clamped = Math.max(0, Math.min(24 * 60, Math.round(total)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
@@ -31,21 +28,40 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
     [spaces, selectedSpaceId]
   );
 
-  const [currentMonth, setCurrentMonth] = useState(() => todayIso().slice(0, 7));
-  const [selectedDate, setSelectedDate] = useState(() => todayIso());
+  const [currentMonth, setCurrentMonth] = useState(() => localTodayIso().slice(0, 7));
+  const [selectedDate, setSelectedDate] = useState(() => localTodayIso());
   const [calendarData, setCalendarData] = useState(null);
   const [dayData, setDayData] = useState(null);
   const [selectedStart, setSelectedStart] = useState('09:00');
   const [selectedDuration, setSelectedDuration] = useState(60);
 
-  const fetchCalendarAndDay = useCallback(async () => {
+  const calReqRef = useRef(0);
+  const dayReqRef = useRef(0);
+
+  const fetchCalendar = useCallback(async () => {
     if (!selectedSpace) return;
+    const reqId = ++calReqRef.current;
     try {
-      const [cal, day] = await Promise.all([
-        api.getSpaceCalendar(selectedSpace.id, currentMonth),
-        api.getAvailability(selectedSpace.id, selectedDate)
-      ]);
+      const cal = await api.getSpaceCalendar(selectedSpace.id, currentMonth);
+      if (reqId !== calReqRef.current) return;
       setCalendarData(cal);
+
+      // Si selectedDate no pertenece al mes visible, seleccionar automáticamente el primer día habilitado del mes
+      if (!selectedDate.startsWith(currentMonth)) {
+        const firstOpen = (cal.days || []).find((d) => d.dayStatus !== 'past' && d.dayStatus !== 'closed');
+        if (firstOpen) setSelectedDate(firstOpen.date);
+      }
+    } catch {
+      // ignore
+    }
+  }, [selectedSpace, currentMonth, selectedDate]);
+
+  const fetchDay = useCallback(async () => {
+    if (!selectedSpace) return;
+    const reqId = ++dayReqRef.current;
+    try {
+      const day = await api.getAvailability(selectedSpace.id, selectedDate, { booking_type: 'hourly' });
+      if (reqId !== dayReqRef.current) return;
       setDayData(day);
 
       const allowed = day.rules?.allowedDurationsMinutes || [60];
@@ -55,30 +71,42 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
         const stillFree = (day.slots || []).find((s) => s.start === prev && s.available);
         if (stillFree) return prev;
         const firstFree = (day.slots || []).find((s) => s.available);
-        return firstFree ? firstFree.start : prev;
+        return firstFree ? firstFree.start : '';
       });
     } catch {
       // ignore
     }
-  }, [selectedSpace, currentMonth, selectedDate]);
+  }, [selectedSpace, selectedDate]);
 
   useEffect(() => {
-    fetchCalendarAndDay();
-  }, [fetchCalendarAndDay]);
+    fetchCalendar();
+  }, [fetchCalendar]);
+
+  useEffect(() => {
+    fetchDay();
+  }, [fetchDay]);
 
   useEffect(() => {
     const unsubscribe = subscribeRealtime((evt) => {
       if (evt.type === 'calendar_updated' || evt.type === 'settings_updated') {
-        fetchCalendarAndDay();
+        fetchCalendar();
+        fetchDay();
       }
     });
     return unsubscribe;
-  }, [fetchCalendarAndDay]);
+  }, [fetchCalendar, fetchDay]);
 
   function changeMonth(delta) {
     const [y, m] = currentMonth.split('-').map(Number);
     const dt = new Date(Date.UTC(y, m - 1 + delta, 1));
-    setCurrentMonth(dt.toISOString().slice(0, 7));
+    const nextMonth = dt.toISOString().slice(0, 7);
+    setCurrentMonth(nextMonth);
+    const today = localTodayIso();
+    if (nextMonth === today.slice(0, 7)) {
+      setSelectedDate(today);
+    } else {
+      setSelectedDate(`${nextMonth}-01`);
+    }
   }
 
   const calendarCells = useMemo(() => {
@@ -101,8 +129,8 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
     allowedDurationsMinutes: [60, 120, 240]
   };
 
-  const activeSlotObj = (dayData?.slots || []).find((s) => s.start === selectedStart);
-  const maxFromSelected = activeSlotObj?.maxDurationMinutes || rules.maxDurationMinutes;
+  const activeSlotObj = (dayData?.slots || []).find((s) => s.start === selectedStart && s.available);
+  const maxFromSelected = activeSlotObj ? activeSlotObj.maxDurationMinutes : 0;
 
   useEffect(() => {
     if (activeSlotObj && selectedDuration > activeSlotObj.maxDurationMinutes && activeSlotObj.maxDurationMinutes > 0) {
@@ -114,9 +142,10 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
   }, [selectedStart, activeSlotObj, selectedDuration, rules.allowedDurationsMinutes]);
 
   const [yearNum, monthNum] = currentMonth.split('-').map(Number);
-  const startMin = toMinutes(selectedStart);
-  const endMin = startMin + selectedDuration;
-  const computedEnd = fromMinutes(endMin);
+  const startMin = activeSlotObj ? toMinutes(selectedStart) : 0;
+  const endMin = activeSlotObj ? startMin + selectedDuration : 0;
+  const computedEnd = activeSlotObj ? fromMinutes(endMin) : '';
+  const hasAnyFreeSlot = (dayData?.freeSlotsCount ?? 0) > 0;
 
   if (!selectedSpace) return null;
 
@@ -196,12 +225,12 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
 
           <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderBottom: '1px solid var(--border)', paddingBottom: '10px', marginBottom: '14px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: '8px', borderBottom: '1px solid var(--border)', paddingBottom: '10px', marginBottom: '14px' }}>
                 <h3 className="font-serif" style={{ margin: 0, fontSize: '1.35rem', fontWeight: 400 }}>
                   {selectedDate} · {selectedSpace.name}
                 </h3>
                 <span className="font-mono" style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
-                  {dayData?.availableUnitsCount ?? 0} de {dayData?.totalUnits ?? 1} disponibles
+                  {dayData ? `${dayData.freeSlotsCount} de ${dayData.totalSlotsCount} horarios libres` : '...'}
                 </span>
               </div>
 
@@ -211,13 +240,13 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
                 </label>
                 <div className="duration-pills">
                   {(rules.allowedDurationsMinutes || []).map((mins) => {
-                    const exceedsSlot = activeSlotObj && mins > maxFromSelected;
+                    const exceedsSlot = !activeSlotObj || mins > maxFromSelected;
                     return (
                       <button
                         key={mins}
                         type="button"
                         disabled={exceedsSlot}
-                        className={`duration-pill ${selectedDuration === mins ? 'active' : ''}`}
+                        className={`duration-pill ${selectedDuration === mins && !exceedsSlot ? 'active' : ''}`}
                         onClick={() => setSelectedDuration(mins)}
                       >
                         {formatDurationLabel(mins)}
@@ -229,19 +258,23 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
 
               <div>
                 <label className="eyebrow" style={{ display: 'block', marginBottom: '8px' }}>
-                  Horario ({selectedStart} a {computedEnd})
+                  {activeSlotObj ? `Horario (${selectedStart} a ${computedEnd})` : 'Horarios'}
                 </label>
 
                 {!dayData?.isDayOpen ? (
                   <div className="panel-card" style={{ backgroundColor: 'var(--bg)', textAlign: 'center', margin: '12px 0' }}>
                     Cerrado en esta fecha.
                   </div>
+                ) : !hasAnyFreeSlot ? (
+                  <div className="panel-card" style={{ backgroundColor: 'var(--bg)', textAlign: 'center', margin: '12px 0' }}>
+                    Sin horarios disponibles en esta fecha.
+                  </div>
                 ) : (
                   <div className="slots-grid">
                     {(dayData?.slots || []).map((slot) => {
                       const sMin = toMinutes(slot.start);
-                      const isStart = slot.start === selectedStart;
-                      const inRange = activeSlotObj?.available && sMin >= startMin && sMin < endMin;
+                      const isStart = activeSlotObj && slot.start === selectedStart;
+                      const inRange = activeSlotObj && sMin >= startMin && sMin < endMin;
                       return (
                         <button
                           key={slot.start}
@@ -249,6 +282,7 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
                           disabled={!slot.available}
                           className={`slot-btn ${isStart ? 'selected' : inRange ? 'in-range' : ''}`}
                           onClick={() => setSelectedStart(slot.start)}
+                          title={slot.reason || `Disponible (máx. ${formatDurationLabel(slot.maxDurationMinutes)})`}
                         >
                           <div>{slot.start}</div>
                           {slot.totalUnits > 1 && slot.available && (
@@ -264,18 +298,24 @@ export default function LiveCalendarSection({ spaces, currencySymbol, onStartBoo
 
             <div style={{ borderTop: '1px solid var(--border)', paddingTop: '14px', marginTop: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
               <strong className="font-mono" style={{ fontSize: '0.95rem' }}>
-                {selectedDate} · {selectedStart} – {computedEnd}
-                {selectedSpace.price_hour > 0 && (
-                  <span style={{ marginLeft: '10px', color: 'var(--accent)' }}>
-                    {currencySymbol}{Number(((selectedDuration / 60) * selectedSpace.price_hour).toFixed(2))}
-                  </span>
+                {activeSlotObj ? (
+                  <>
+                    {selectedDate} · {selectedStart} – {computedEnd}
+                    {selectedSpace.price_hour > 0 && (
+                      <span style={{ marginLeft: '10px', color: 'var(--accent)' }}>
+                        {currencySymbol}{Number(((selectedDuration / 60) * selectedSpace.price_hour).toFixed(2))}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span style={{ color: 'var(--ink-muted)', fontWeight: 400 }}>Elegí otra fecha con disponibilidad</span>
                 )}
               </strong>
 
               <button
                 type="button"
                 className="btn btn-accent"
-                disabled={!dayData?.isDayOpen || !activeSlotObj?.available}
+                disabled={!dayData?.isDayOpen || !activeSlotObj}
                 onClick={() =>
                   onStartBooking(selectedSpace, {
                     date: selectedDate,

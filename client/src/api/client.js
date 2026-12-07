@@ -2,6 +2,14 @@ const TOKEN_KEY = 'cw_admin_token';
 const USER_TOKEN_KEY = 'cw_user_token';
 const USER_PROFILE_KEY = 'cw_user_profile';
 
+export function localTodayIso() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY) || '';
 }
@@ -56,36 +64,59 @@ async function request(path, options = {}) {
   return data;
 }
 
+/* ---------- Conexión SSE única compartida (Singleton) ---------- */
+const sseListeners = new Set();
+let sharedEventSource = null;
+let sseRetryTimer = null;
+
+function ensureEventSource() {
+  if (sharedEventSource || sseListeners.size === 0) return;
+  const es = new EventSource('/api/public/events');
+  sharedEventSource = es;
+
+  es.onmessage = (evt) => {
+    try {
+      const parsed = JSON.parse(evt.data);
+      for (const listener of sseListeners) {
+        try {
+          listener(parsed);
+        } catch {
+          // ignore listener error
+        }
+      }
+    } catch {
+      // ignore malformed event
+    }
+  };
+
+  es.onerror = () => {
+    es.close();
+    if (sharedEventSource === es) {
+      sharedEventSource = null;
+    }
+    if (sseListeners.size > 0 && !sseRetryTimer) {
+      sseRetryTimer = setTimeout(() => {
+        sseRetryTimer = null;
+        ensureEventSource();
+      }, 2500);
+    }
+  };
+}
+
 export function subscribeRealtime(onEvent) {
-  let es;
-  let retryTimer;
-  let closed = false;
-
-  function connect() {
-    if (closed) return;
-    es = new EventSource('/api/public/events');
-    es.onmessage = (evt) => {
-      try {
-        const parsed = JSON.parse(evt.data);
-        onEvent(parsed);
-      } catch {
-        // ignore malformed event
-      }
-    };
-    es.onerror = () => {
-      es.close();
-      if (!closed) {
-        retryTimer = setTimeout(connect, 2500);
-      }
-    };
-  }
-
-  connect();
+  sseListeners.add(onEvent);
+  ensureEventSource();
 
   return () => {
-    closed = true;
-    clearTimeout(retryTimer);
-    if (es) es.close();
+    sseListeners.delete(onEvent);
+    if (sseListeners.size === 0) {
+      clearTimeout(sseRetryTimer);
+      sseRetryTimer = null;
+      if (sharedEventSource) {
+        sharedEventSource.close();
+        sharedEventSource = null;
+      }
+    }
   };
 }
 
@@ -103,7 +134,11 @@ export const api = {
   getSpaceCalendar: (spaceId, month) =>
     request(`/api/public/spaces/${spaceId}/calendar?month=${encodeURIComponent(month)}`),
   getAvailability: (spaceId, date, params = {}) => {
-    const qs = new URLSearchParams({ date, ...params });
+    const clean = { date };
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== '') clean[k] = String(v);
+    }
+    const qs = new URLSearchParams(clean);
     return request(`/api/public/spaces/${spaceId}/availability?${qs.toString()}`);
   },
   createBooking: (payload) => request('/api/public/bookings', { method: 'POST', body: JSON.stringify(payload) }),
@@ -118,6 +153,7 @@ export const api = {
 
   /* Panel Administrador */
   login: (email, password) => request('/api/admin/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  getAdminMe: () => request('/api/admin/me'),
   getDashboard: () => request('/api/admin/dashboard'),
   uploadImage: (file) => {
     const fd = new FormData();

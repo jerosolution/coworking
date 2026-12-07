@@ -154,6 +154,11 @@ export function initDatabase() {
       admin_notes TEXT NOT NULL DEFAULT '',
       created_at TEXT DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      id TEXT PRIMARY KEY,
+      applied_at TEXT DEFAULT (datetime('now'))
+    );
   `);
 
   runMigrations();
@@ -166,6 +171,13 @@ function tryExec(sql) {
   } catch {
     // Column already exists
   }
+}
+
+function runOnceMigration(id, fn) {
+  const already = db.prepare('SELECT id FROM schema_migrations WHERE id = ?').get(id);
+  if (already) return;
+  fn();
+  db.prepare('INSERT INTO schema_migrations (id) VALUES (?)').run(id);
 }
 
 function runMigrations() {
@@ -215,98 +227,99 @@ function runMigrations() {
     // ignore
   }
 
-  // Limpiar textos largos o con estilo de plantilla en bases existentes para dejar textos directos y naturales
-  try {
-    db.prepare(`UPDATE site_settings SET value_json = ? WHERE key = 'brand'`).run(
-      JSON.stringify({
-        name: 'Espacio Coworking',
-        monogram: 'CW',
-        tagline: '',
-        city: 'Montevideo',
-        address: 'Av. Principal 482, Piso 2',
-        phone: '+598 2915 4420',
-        whatsapp: '+598 99 412 830',
-        email: 'info@coworking.com',
-        hoursWeekday: 'Lun a Vie · 08:00 a 20:30',
-        hoursWeekend: 'Sáb · 09:30 a 14:00',
-        mapUrl: 'https://maps.google.com',
-        currencySymbol: '$',
-        currencyCode: 'USD',
-        themePreset: 'caliza'
-      })
-    );
+  // Migración de limpieza de textos ejecutada UNA SOLA VEZ para no sobrescribir nunca cambios del Admin
+  runOnceMigration('2026_11_30_clean_default_copy_v1', () => {
+    try {
+      db.prepare(`UPDATE site_settings SET value_json = ? WHERE key = 'brand'`).run(
+        JSON.stringify({
+          name: 'Espacio Coworking',
+          monogram: 'CW',
+          tagline: '',
+          city: 'Montevideo',
+          address: 'Av. Principal 482, Piso 2',
+          phone: '+598 2915 4420',
+          whatsapp: '+598 99 412 830',
+          email: 'info@coworking.com',
+          hoursWeekday: 'Lun a Vie · 08:00 a 20:30',
+          hoursWeekend: 'Sáb · 09:30 a 14:00',
+          mapUrl: 'https://maps.google.com',
+          currencySymbol: '$',
+          currencyCode: 'USD',
+          themePreset: 'caliza'
+        })
+      );
 
-    db.prepare(`UPDATE site_settings SET value_json = ? WHERE key = 'hero'`).run(
-      JSON.stringify({
-        eyebrow: '',
-        title: 'Alquiler de oficinas, salas y escritorios.',
-        subtitle: 'Reserva por hora, por día o por mes.',
-        primaryCta: 'Ver espacios',
-        secondaryCta: 'Contacto',
-        imageUrl: '/images/hero-lounge.jpg',
-        imageCaption: '',
-        statusNote: ''
-      })
-    );
+      db.prepare(`UPDATE site_settings SET value_json = ? WHERE key = 'hero'`).run(
+        JSON.stringify({
+          eyebrow: '',
+          title: 'Alquiler de oficinas, salas y escritorios.',
+          subtitle: 'Reserva por hora, por día o por mes.',
+          primaryCta: 'Ver espacios',
+          secondaryCta: 'Contacto',
+          imageUrl: '/images/hero-lounge.jpg',
+          imageCaption: '',
+          statusNote: ''
+        })
+      );
 
-    db.prepare(`UPDATE site_settings SET value_json = ? WHERE key = 'about'`).run(
-      JSON.stringify({
-        eyebrow: '',
-        title: 'Instalaciones',
-        paragraphs: [
-          'Dos plantas con oficinas privadas, salas de reunión equipadas, escritorios fijos y compartidos, cabinas para llamadas y cocina.'
-        ],
-        imageUrl: '/images/quiet-desk.jpg',
-        highlights: [
-          { label: 'Superficie', value: '540 m²' },
-          { label: 'Internet', value: 'Fibra 1 Gbps' },
-          { label: 'Cabinas', value: '6 cabinas privadas' },
-          { label: 'Horario recepción', value: '08:30 a 19:00' }
-        ]
-      })
-    );
+      db.prepare(`UPDATE site_settings SET value_json = ? WHERE key = 'about'`).run(
+        JSON.stringify({
+          eyebrow: '',
+          title: 'Instalaciones',
+          paragraphs: [
+            'Dos plantas con oficinas privadas, salas de reunión equipadas, escritorios fijos y compartidos, cabinas para llamadas y cocina.'
+          ],
+          imageUrl: '/images/quiet-desk.jpg',
+          highlights: [
+            { label: 'Superficie', value: '540 m²' },
+            { label: 'Internet', value: 'Fibra 1 Gbps' },
+            { label: 'Cabinas', value: '6 cabinas privadas' },
+            { label: 'Horario recepción', value: '08:30 a 19:00' }
+          ]
+        })
+      );
 
-    db.prepare(`UPDATE site_settings SET value_json = ? WHERE key = 'sections'`).run(
-      JSON.stringify({
-        showSpaces: true,
-        showLiveCalendar: true,
-        showPlans: true,
-        showAbout: true,
-        showAmenities: true,
-        showTestimonials: false,
-        showFaqs: true,
-        showTourForm: true
-      })
-    );
+      db.prepare(`UPDATE site_settings SET value_json = ? WHERE key = 'sections'`).run(
+        JSON.stringify({
+          showSpaces: true,
+          showLiveCalendar: true,
+          showPlans: true,
+          showAbout: true,
+          showAmenities: true,
+          showTestimonials: false,
+          showFaqs: true,
+          showTourForm: true
+        })
+      );
 
-    db.prepare(`UPDATE site_settings SET value_json = ? WHERE key = 'footer'`).run(
-      JSON.stringify({
-        note: 'Alquiler de oficinas privadas, salas de reunión y escritorios.',
-        instagramUrl: '',
-        linkedinUrl: ''
-      })
-    );
+      db.prepare(`UPDATE site_settings SET value_json = ? WHERE key = 'footer'`).run(
+        JSON.stringify({
+          note: 'Alquiler de oficinas privadas, salas de reunión y escritorios.',
+          instagramUrl: '',
+          linkedinUrl: ''
+        })
+      );
 
-    // Actualizar nombres y descripciones de espacios a textos directos
-    const cleanSpaces = [
-      ['mesa-lounge-norte', 'Escritorios Compartidos', 'Puesto en mesa compartida con enchufe individual y wifi.', 'Acceso a mesas compartidas, cabinas para llamadas y cocina.'],
-      ['estudio-silencioso-roble', 'Escritorio Fijo', 'Puesto individual fijo con cajonera con llave y acceso 24/7.', 'Puesto fijo reservado con cajonera, acceso 24/7 y 6 horas mensuales de sala de reunión.'],
-      ['oficina-atelier-4', 'Oficina Privada (4 personas)', 'Oficina cerrada para 4 personas con pizarra y climatización.', 'Oficina privada equipada para 4 personas con cerradura propia, limpieza y gastos incluidos.'],
-      ['oficina-estudio-6', 'Oficina Privada (6 personas)', 'Oficina cerrada para 6 personas con mobiliario completo.', 'Oficina privada amplia para 6 personas con acceso 24/7 y 18 horas de sala de reunión.'],
-      ['sala-directorio-travertino', 'Sala de Reuniones Grande', 'Sala para 8 personas con pantalla HDMI y cámara.', 'Sala de reuniones para 8 personas con pantalla, videollamada, pizarra y café.'],
-      ['sala-taller-patio', 'Sala de Reuniones Chica', 'Sala para 4 personas con monitor y pizarra.', 'Sala para reuniones de hasta 4 personas, entrevistas o trabajo en equipo.']
-    ];
-    const upSpace = db.prepare(`UPDATE spaces SET name = ?, short_description = ?, description = ? WHERE slug = ?`);
-    for (const cs of cleanSpaces) {
-      upSpace.run(cs[1], cs[2], cs[3], cs[0]);
+      const cleanSpaces = [
+        ['mesa-lounge-norte', 'Escritorios Compartidos', 'Puesto en mesa compartida con enchufe individual y wifi.', 'Acceso a mesas compartidas, cabinas para llamadas y cocina.'],
+        ['estudio-silencioso-roble', 'Escritorio Fijo', 'Puesto individual fijo con cajonera con llave y acceso 24/7.', 'Puesto fijo reservado con cajonera, acceso 24/7 y 6 horas mensuales de sala de reunión.'],
+        ['oficina-atelier-4', 'Oficina Privada (4 personas)', 'Oficina cerrada para 4 personas con pizarra y climatización.', 'Oficina privada equipada para 4 personas con cerradura propia, limpieza y gastos incluidos.'],
+        ['oficina-estudio-6', 'Oficina Privada (6 personas)', 'Oficina cerrada para 6 personas con mobiliario completo.', 'Oficina privada amplia para 6 personas con acceso 24/7 y 18 horas de sala de reunión.'],
+        ['sala-directorio-travertino', 'Sala de Reuniones Grande', 'Sala para 8 personas con pantalla HDMI y cámara.', 'Sala de reuniones para 8 personas con pantalla, videollamada, pizarra y café.'],
+        ['sala-taller-patio', 'Sala de Reuniones Chica', 'Sala para 4 personas con monitor y pizarra.', 'Sala para reuniones de hasta 4 personas, entrevistas o trabajo en equipo.']
+      ];
+      const upSpace = db.prepare(`UPDATE spaces SET name = ?, short_description = ?, description = ? WHERE slug = ?`);
+      for (const cs of cleanSpaces) {
+        upSpace.run(cs[1], cs[2], cs[3], cs[0]);
+      }
+
+      db.prepare(`UPDATE plans SET subtitle = '', description = '' WHERE subtitle LIKE '%compromiso%' OR subtitle LIKE '%híbrida%' OR subtitle LIKE '%puesto fijo%' OR subtitle LIKE '%Equipos%'`).run();
+
+      db.prepare(`UPDATE admins SET email = 'admin@coworking.com' WHERE email = 'admin@ateliermesa.uy'`).run();
+    } catch {
+      // ignore migration error
     }
-
-    db.prepare(`UPDATE plans SET subtitle = '', description = '' WHERE subtitle LIKE '%compromiso%' OR subtitle LIKE '%híbrida%' OR subtitle LIKE '%puesto fijo%' OR subtitle LIKE '%Equipos%'`).run();
-
-    db.prepare(`UPDATE admins SET email = 'admin@coworking.com' WHERE email = 'admin@ateliermesa.uy'`).run();
-  } catch {
-    // ignore migration error
-  }
+  });
 }
 
 function upsertSettingIfMissing(key, value) {

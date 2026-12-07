@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CalendarPlus,
@@ -13,14 +13,11 @@ import {
   api,
   formatDurationLabel,
   getUserToken,
+  localTodayIso,
   setSavedUser,
   setUserToken,
   subscribeRealtime
 } from '../api/client';
-
-function todayIso() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 function toMinutes(hhmm) {
   const [h, m] = String(hhmm || '00:00').split(':').map(Number);
@@ -28,8 +25,9 @@ function toMinutes(hhmm) {
 }
 
 function fromMinutes(total) {
-  const h = Math.floor(total / 60);
-  const m = total % 60;
+  const clamped = Math.max(0, Math.min(24 * 60, Math.round(total)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
@@ -69,7 +67,7 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
     [spaces, quickSpaceId]
   );
   const [quickMode, setQuickMode] = useState('hourly');
-  const [quickDate, setQuickDate] = useState(todayIso());
+  const [quickDate, setQuickDate] = useState(localTodayIso());
   const [quickStart, setQuickStart] = useState('09:00');
   const [quickDuration, setQuickDuration] = useState(60);
   const [quickUnits, setQuickUnits] = useState(1);
@@ -78,6 +76,9 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
   const [quickNotes, setQuickNotes] = useState('');
   const [dayData, setDayData] = useState(null);
   const [submittingBook, setSubmittingBook] = useState(false);
+
+  const skipModeResetRef = useRef(false);
+  const quickReqRef = useRef(0);
 
   const [profileForm, setProfileForm] = useState({
     name: '',
@@ -129,9 +130,13 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
     return unsub;
   }, [token, loadAccount]);
 
-  // Ajustar modalidad disponible al cambiar de espacio en Reserva Rápida
+  // Ajustar modalidad disponible al cambiar de espacio en Reserva Rápida (sin pisar "Repetir")
   useEffect(() => {
     if (!quickSpace) return;
+    if (skipModeResetRef.current) {
+      skipModeResetRef.current = false;
+      return;
+    }
     if (quickSpace.price_hour > 0) setQuickMode('hourly');
     else if (quickSpace.price_day > 0) setQuickMode('daily');
     else setQuickMode('monthly');
@@ -141,17 +146,19 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
   // Cargar disponibilidad horaria y de unidades en vivo para Reserva Rápida
   const loadQuickAvailability = useCallback(() => {
     if (!quickSpace || !token) return;
+    const reqId = ++quickReqRef.current;
     api
       .getAvailability(quickSpace.id, quickDate, {
         booking_type: quickMode,
         duration_units: quickUnits,
-        start_time: quickStart,
-        duration_minutes: quickDuration
+        start_time: quickMode === 'hourly' ? quickStart : undefined,
+        duration_minutes: quickMode === 'hourly' ? quickDuration : undefined
       })
       .then((res) => {
+        if (reqId !== quickReqRef.current) return;
         setDayData(res);
         const allowed = res.rules?.allowedDurationsMinutes || [60];
-        setQuickDuration((prev) => (allowed.includes(prev) ? prev : allowed[0] || 60));
+        setQuickDuration((prev) => (allowed.includes(Number(prev)) ? Number(prev) : allowed[0] || 60));
 
         const unitsList = res.units || [];
         setQuickUnitNumber((prevUnit) => {
@@ -165,10 +172,13 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
           const ok = (res.slots || []).find((s) => s.start === prev && s.available);
           if (ok) return prev;
           const firstFree = (res.slots || []).find((s) => s.available);
-          return firstFree ? firstFree.start : prev;
+          return firstFree ? firstFree.start : '';
         });
       })
-      .catch(() => setDayData(null));
+      .catch(() => {
+        if (reqId !== quickReqRef.current) return;
+        setDayData(null);
+      });
   }, [quickSpace, quickDate, quickMode, quickUnits, quickStart, quickDuration, token]);
 
   useEffect(() => {
@@ -184,6 +194,20 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
     });
     return unsub;
   }, [token, loadQuickAvailability]);
+
+  // Ajustar duración automáticamente si el usuario elige una hora con menos margen disponible
+  useEffect(() => {
+    if (!token || quickMode !== 'hourly' || !dayData) return;
+    const currentSlot = (dayData.slots || []).find((s) => s.start === quickStart && s.available);
+    if (!currentSlot || currentSlot.maxDurationMinutes <= 0) return;
+    if (Number(quickDuration) > currentSlot.maxDurationMinutes) {
+      const allowed = dayData.rules?.allowedDurationsMinutes || [60];
+      const valid = allowed.filter((m) => m <= currentSlot.maxDurationMinutes);
+      if (valid.length > 0) {
+        setQuickDuration(valid[valid.length - 1]);
+      }
+    }
+  }, [token, quickMode, quickStart, quickDuration, dayData]);
 
   async function handleLogin(e) {
     e.preventDefault();
@@ -219,14 +243,15 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
   }
 
   function handleRepeatBooking(b) {
+    skipModeResetRef.current = true;
     if (b.space_id) setQuickSpaceId(b.space_id);
     setQuickMode(b.booking_type || 'hourly');
     if (b.duration_minutes) setQuickDuration(Number(b.duration_minutes));
     if (b.duration_units) setQuickUnits(Number(b.duration_units));
     setQuickGuests(b.guests || 1);
-    setQuickDate(todayIso());
+    setQuickDate(localTodayIso());
     setTab('quick-book');
-    flash('Datos de la reserva cargados. Solo elegí la nueva fecha/horario y confirmá en 1 clic.');
+    flash('Datos de la reserva cargados. Elegí la nueva fecha/horario y confirmá.');
   }
 
   async function handleQuickBookSubmit(e) {
@@ -421,10 +446,11 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
     maxMonths: 12
   };
   const slots = dayData?.slots || [];
-  const activeSlot = slots.find((s) => s.start === quickStart);
-  const maxFromSelected = activeSlot?.maxDurationMinutes || 480;
-  const startMin = toMinutes(quickStart);
-  const endMin = startMin + Number(quickDuration);
+  const activeSlot = slots.find((s) => s.start === quickStart && s.available);
+  const maxFromSelected = activeSlot ? activeSlot.maxDurationMinutes : 0;
+  const hasQuickAvailableUnit = (dayData?.units || []).some((u) => u.available);
+  const startMin = activeSlot ? toMinutes(quickStart) : 0;
+  const endMin = activeSlot ? startMin + Number(quickDuration) : 0;
 
   function quickEstimatedTotal() {
     if (!quickSpace) return 0;
@@ -676,7 +702,7 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
                         <input
                           type="date"
                           className="input"
-                          min={todayIso()}
+                          min={localTodayIso()}
                           value={quickDate}
                           onChange={(e) => setQuickDate(e.target.value)}
                           required
@@ -729,7 +755,15 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}>
                         <strong className="font-mono" style={{ fontSize: '1.3rem' }}>{currency}{quickEstimatedTotal()}</strong>
-                        <button type="submit" className="btn btn-accent" disabled={submittingBook || (quickMode === 'hourly' && !activeSlot?.available)}>
+                        <button
+                          type="submit"
+                          className="btn btn-accent"
+                          disabled={
+                            submittingBook ||
+                            !hasQuickAvailableUnit ||
+                            (quickMode === 'hourly' && (!activeSlot || Number(quickDuration) > activeSlot.maxDurationMinutes))
+                          }
+                        >
                           {submittingBook ? 'Confirmando...' : 'Confirmar en 1 clic'}
                         </button>
                       </div>
