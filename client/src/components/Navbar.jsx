@@ -29,14 +29,14 @@ export default function Navbar({ brand, sections, onOpenUser, onOpenRegister, on
             </button>
           )}
           {!savedUser && onOpenRegister && (
-            <button type="button" onClick={onOpenRegister} className="btn btn-accent btn-sm">
+            <button type="button" onClick={onOpenRegister} className="btn btn-accent btn-sm btn-register-top">
               <UserPlus size={14} /> Hacerme cliente
             </button>
           )}
           <button type="button" onClick={onOpenUser} className="btn btn-outline btn-sm btn-account">
             <User size={14} /> {userLabel}
           </button>
-          <button type="button" onClick={onOpenAdmin} className="btn btn-primary btn-sm">
+          <button type="button" onClick={onOpenAdmin} className="btn btn-primary btn-sm btn-admin-top">
             Admin
           </button>
         </div>

@@ -673,13 +673,12 @@ export default function UserPage({ spaces = [], settings = {}, initialAuthMode =
                 </h2>
               </div>
 
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
-                <div style={{ position: 'relative' }}>
+              <div className="user-history-toolbar">
+                <div className="user-search-wrap">
                   <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--ink-subtle)' }} />
                   <input
                     type="text"
-                    className="input"
-                    style={{ paddingLeft: '30px', minWidth: '200px', height: '34px', fontSize: '0.82rem' }}
+                    className="input user-search-input"
                     placeholder="Buscar código, espacio o fecha..."
                     value={historySearch}
                     onChange={(e) => setHistorySearch(e.target.value)}
@@ -1112,7 +1111,7 @@ export default function UserPage({ spaces = [], settings = {}, initialAuthMode =
 
         {/* TAB 3: PERFIL */}
         {tab === 'profile' && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '20px', alignItems: 'start' }}>
+          <div className="two-col-cards">
             <div className="panel-card" style={{ marginBottom: 0 }}>
               <h2 className="font-serif" style={{ marginTop: 0, fontSize: '1.55rem', fontWeight: 400 }}>
                 Mis datos y perfil

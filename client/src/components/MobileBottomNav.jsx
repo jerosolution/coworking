@@ -28,7 +28,7 @@ export default function MobileBottomNav({ currentRoute, onNavigateHome, onNaviga
 
       <button
         type="button"
-        className={`mobile-tab-btn ${currentRoute === 'user' ? 'active' : ''}`}
+        className={`mobile-tab-btn ${currentRoute === 'user' || currentRoute === 'register' ? 'active' : ''}`}
         onClick={onNavigateUser}
       >
         <User size={18} />

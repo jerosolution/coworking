@@ -1779,7 +1779,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
 
             {/* TAB 8: ADMINISTRADOR (NOTIFICACIONES DE RESERVAS + CREDENCIALES) */}
             {tab === 'security' && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: '20px', alignItems: 'start' }}>
+              <div className="two-col-cards">
                 <div className="panel-card" style={{ marginBottom: 0 }}>
                   <h2 className="font-serif" style={{ marginTop: 0, fontSize: '1.5rem', fontWeight: 400 }}>
                     Correo donde llegan las reservas

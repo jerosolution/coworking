@@ -1388,10 +1388,88 @@ textarea {
   }
 }
 
+.two-col-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.user-history-toolbar {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.user-search-wrap {
+  position: relative;
+}
+
+.user-search-input {
+  padding-left: 30px;
+  min-width: 210px;
+  height: 36px;
+  font-size: 0.84rem;
+}
+
 /* Breakpoint Celular / PWA (<= 768px) */
 @media (max-width: 768px) {
   body {
-    padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+    overflow-x: hidden;
+  }
+
+  .navbar {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .admin-sidebar {
+    padding-top: calc(14px + env(safe-area-inset-top, 0px));
+  }
+
+  .two-col-cards {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .user-history-toolbar {
+    width: 100%;
+  }
+
+  .user-search-wrap {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .user-search-input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .input,
+  .select,
+  .textarea {
+    font-size: 16px;
+  }
+
+  .filter-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 4px;
+    max-width: 100%;
+  }
+
+  .filter-tab {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .container {
@@ -1404,14 +1482,28 @@ textarea {
 
   .navbar-inner {
     min-height: 58px;
+    gap: 8px;
   }
 
   .brand-name {
-    font-size: 1.12rem;
+    font-size: 1.05rem;
   }
 
   .brand-sub {
     font-size: 0.66rem;
+  }
+
+  .btn-admin-top {
+    display: none;
+  }
+
+  .nav-actions {
+    gap: 6px;
+  }
+
+  .nav-actions .btn-sm {
+    padding: 7px 10px;
+    font-size: 0.76rem;
   }
 
   .hero {
@@ -1536,13 +1628,24 @@ textarea {
   }
 }
 
-@media (max-width: 420px) {
-  .kpi-grid {
-    grid-template-columns: 1fr;
-  }
-
+@media (max-width: 520px) {
   .slots-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mini-days-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 420px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .brand-name {
+    display: none;
   }
 
   .nav-actions .btn-outline:not(.btn-account) {
