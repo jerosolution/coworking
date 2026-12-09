@@ -171,6 +171,7 @@ export const api = {
     return request('/api/admin/upload', { method: 'POST', body: fd });
   },
   updateSettings: (key, value) => request(`/api/admin/settings/${key}`, { method: 'PUT', body: JSON.stringify(value) }),
+  sendAdminTestEmail: (to) => request('/api/admin/test-email', { method: 'POST', body: JSON.stringify({ to }) }),
   updatePassword: (payload) => request('/api/admin/password', { method: 'PUT', body: JSON.stringify(payload) }),
 
   createSpace: (payload) => request('/api/admin/spaces', { method: 'POST', body: JSON.stringify(payload) }),

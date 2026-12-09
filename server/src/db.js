@@ -666,6 +666,7 @@ function seedInitialData() {
 export const DEFAULT_PAYMENT_SETTINGS = {
   senderEmail: 'info@agenxu.com',
   senderName: 'Espacio Coworking',
+  adminNotificationEmail: 'info@agenxu.com',
   bankName: 'Banco República (BROU)',
   accountHolder: 'Espacio Coworking S.A.',
   accountNumber: '001552489-00001',

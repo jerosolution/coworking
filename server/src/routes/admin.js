@@ -6,7 +6,7 @@ import multer from 'multer';
 import { db, getAllSettings } from '../db.js';
 import { hashPassword, requireAdmin, signToken, verifyPassword } from '../auth.js';
 import { broadcastEvent } from '../realtime.js';
-import { sendBookingConfirmationEmail } from '../mailer.js';
+import { sendBookingConfirmationEmail, sendTestNotificationEmail } from '../mailer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadsDir = path.resolve(__dirname, '../../uploads');
@@ -98,6 +98,17 @@ router.use(requireAdmin);
 
 router.get('/me', (req, res) => {
   res.json({ admin: req.admin });
+});
+
+router.post('/test-email', async (req, res) => {
+  try {
+    const { to = '' } = req.body || {};
+    const settings = getAllSettings();
+    const result = await sendTestNotificationEmail(to, settings);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'No se pudo enviar el correo de prueba.' });
+  }
 });
 
 router.put('/password', (req, res) => {

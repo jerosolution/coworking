@@ -24,7 +24,7 @@ const TABS = [
   { id: 'cms', label: 'Contenido e identidad', icon: Settings },
   { id: 'editorial', label: 'Amenidades, citas y FAQ', icon: FileText },
   { id: 'inquiries', label: 'Visitas y mensajes', icon: MessageSquare },
-  { id: 'security', label: 'Cuenta y seguridad', icon: Lock }
+  { id: 'security', label: 'Administrador', icon: Lock }
 ];
 
 const STANDARD_DURATION_OPTIONS = [15, 30, 45, 60, 90, 120, 180, 240, 300, 360, 480, 600, 720];
@@ -1777,31 +1777,94 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
               </div>
             )}
 
-            {/* TAB 8: SEGURIDAD */}
+            {/* TAB 8: ADMINISTRADOR (NOTIFICACIONES DE RESERVAS + CREDENCIALES) */}
             {tab === 'security' && (
-              <div className="panel-card" style={{ maxWidth: '540px' }}>
-                <h2 className="font-serif" style={{ marginTop: 0, fontSize: '1.5rem', fontWeight: 400 }}>
-                  Credenciales del administrador
-                </h2>
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    try {
-                      const res = await api.updatePassword(secForm);
-                      if (res.token) setToken(res.token);
-                      setSecForm((p) => ({ ...p, currentPassword: '', newPassword: '' }));
-                      flash('Datos de acceso actualizados.');
-                    } catch (err) {
-                      flash(err.message, 'err');
-                    }
-                  }}
-                >
-                  <div className="field"><label>Nombre</label><input className="input" value={secForm.name} onChange={(e) => setSecForm({ ...secForm, name: e.target.value })} /></div>
-                  <div className="field"><label>Email de acceso</label><input type="email" className="input" value={secForm.email} onChange={(e) => setSecForm({ ...secForm, email: e.target.value })} /></div>
-                  <div className="field"><label>Contraseña actual (requerida para cambiar clave)</label><input type="password" className="input" value={secForm.currentPassword} onChange={(e) => setSecForm({ ...secForm, currentPassword: e.target.value })} /></div>
-                  <div className="field"><label>Nueva contraseña (mínimo 8 caracteres)</label><input type="password" className="input" value={secForm.newPassword} onChange={(e) => setSecForm({ ...secForm, newPassword: e.target.value })} /></div>
-                  <button type="submit" className="btn btn-primary btn-sm">Actualizar acceso</button>
-                </form>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: '20px', alignItems: 'start' }}>
+                <div className="panel-card" style={{ marginBottom: 0 }}>
+                  <h2 className="font-serif" style={{ marginTop: 0, fontSize: '1.5rem', fontWeight: 400 }}>
+                    Correo donde llegan las reservas
+                  </h2>
+                  <p style={{ color: 'var(--ink-muted)', fontSize: '0.88rem', marginBottom: '16px' }}>
+                    Cada vez que un cliente realiza una reserva, el sistema envía la confirmación al cliente y, aparte, una copia detallada al correo que configures aquí.
+                  </p>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      runAction(
+                        () => api.updateSettings('paymentSettings', paymentDraft),
+                        'Correo de recepción de reservas guardado.'
+                      );
+                    }}
+                  >
+                    <div className="field">
+                      <label>Correo(s) del administrador para recibir reservas</label>
+                      <input
+                        type="text"
+                        className="input"
+                        placeholder="ej. reservas@tudominio.com, admin@tudominio.com"
+                        value={paymentDraft.adminNotificationEmail || ''}
+                        onChange={(e) => setPaymentDraft({ ...paymentDraft, adminNotificationEmail: e.target.value })}
+                      />
+                      <small style={{ color: 'var(--ink-subtle)', fontSize: '0.76rem' }}>
+                        Podés ingresar uno o varios correos separados por coma.
+                      </small>
+                    </div>
+                    <div className="field">
+                      <label>Correo remitente (desde donde se envían los emails)</label>
+                      <input
+                        type="email"
+                        className="input"
+                        value={paymentDraft.senderEmail || 'info@agenxu.com'}
+                        onChange={(e) => setPaymentDraft({ ...paymentDraft, senderEmail: e.target.value })}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '8px' }}>
+                      <button type="submit" className="btn btn-primary btn-sm">
+                        Guardar correo de reservas
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={async () => {
+                          try {
+                            await api.updateSettings('paymentSettings', paymentDraft);
+                            const res = await api.sendAdminTestEmail(paymentDraft.adminNotificationEmail);
+                            flash(`Correo de prueba enviado a ${res.to} desde ${res.from}.`);
+                          } catch (err) {
+                            flash(err.message || 'No se pudo enviar el correo de prueba.', 'err');
+                          }
+                        }}
+                      >
+                        Enviar correo de prueba
+                      </button>
+                    </div>
+                  </form>
+                </div>
+
+                <div className="panel-card" style={{ marginBottom: 0 }}>
+                  <h2 className="font-serif" style={{ marginTop: 0, fontSize: '1.5rem', fontWeight: 400 }}>
+                    Credenciales del administrador
+                  </h2>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      try {
+                        const res = await api.updatePassword(secForm);
+                        if (res.token) setToken(res.token);
+                        setSecForm((p) => ({ ...p, currentPassword: '', newPassword: '' }));
+                        flash('Datos de acceso actualizados.');
+                      } catch (err) {
+                        flash(err.message, 'err');
+                      }
+                    }}
+                  >
+                    <div className="field"><label>Nombre</label><input className="input" value={secForm.name} onChange={(e) => setSecForm({ ...secForm, name: e.target.value })} /></div>
+                    <div className="field"><label>Email de acceso</label><input type="email" className="input" value={secForm.email} onChange={(e) => setSecForm({ ...secForm, email: e.target.value })} /></div>
+                    <div className="field"><label>Contraseña actual (requerida para cambiar clave)</label><input type="password" className="input" value={secForm.currentPassword} onChange={(e) => setSecForm({ ...secForm, currentPassword: e.target.value })} /></div>
+                    <div className="field"><label>Nueva contraseña (mínimo 8 caracteres)</label><input type="password" className="input" value={secForm.newPassword} onChange={(e) => setSecForm({ ...secForm, newPassword: e.target.value })} /></div>
+                    <button type="submit" className="btn btn-primary btn-sm">Actualizar acceso</button>
+                  </form>
+                </div>
               </div>
             )}
           </>

@@ -77,6 +77,10 @@ export async function sendBookingConfirmationEmail(booking, space, settings = {}
   const brand = settings.brand || {};
   const senderEmail = (process.env.SMTP_FROM || paymentCfg.senderEmail || DEFAULT_SENDER_EMAIL).trim();
   const senderName = (paymentCfg.senderName || brand.name || 'Espacio Coworking').trim();
+  const adminRecipients = String(paymentCfg.adminNotificationEmail || '')
+    .split(',')
+    .map((e) => e.trim())
+    .filter(Boolean);
   const currency = brand.currencySymbol || '$';
 
   const spaceName = space?.name || 'Espacio Coworking';
@@ -161,17 +165,75 @@ export async function sendBookingConfirmationEmail(booking, space, settings = {}
     const info = await transport.sendMail({
       from: `"${senderName}" <${senderEmail}>`,
       to: booking.customer_email,
-      bcc: senderEmail,
       replyTo: senderEmail,
       subject,
       text,
       html
     });
+
+    // Correo aparte para el administrador (si tiene correo configurado)
+    let adminNotified = false;
+    if (kind === 'created' && adminRecipients.length > 0) {
+      const adminSubject = `Nueva reserva ${booking.reference_code} — ${spaceName} (${booking.customer_name})`;
+      const adminText = [
+        `Nueva reserva registrada (${booking.reference_code})`,
+        '',
+        `Cliente: ${booking.customer_name}`,
+        `Email cliente: ${booking.customer_email}`,
+        booking.customer_phone ? `Teléfono: ${booking.customer_phone}` : null,
+        booking.company_name ? `Empresa: ${booking.company_name}` : null,
+        `Espacio: ${spaceName} (Unidad #${String(booking.unit_number || 1).padStart(2, '0')})`,
+        `Fecha: ${dateRange}`,
+        `Horario: ${timeRange}`,
+        `Personas: ${booking.guests || 1}`,
+        `Total: ${currency}${booking.total_price}`,
+        `Pago: ${paymentLabel}`,
+        booking.payment_receipt_url ? `Comprobante adjunto: ${booking.payment_receipt_url}` : null,
+        booking.notes ? `Notas del cliente: ${booking.notes}` : null
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const adminHtml = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 580px; margin: 0 auto; color: #1c1917; background: #faf8f5; border: 1px solid #e7e2da; padding: 24px;">
+          <p style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #b45309; margin: 0 0 8px;">Notificación de nueva reserva · ${escapeHtml(senderName)}</p>
+          <h2 style="margin: 0 0 14px; font-weight: 500; font-size: 21px;">Nueva reserva ${escapeHtml(booking.reference_code)}</h2>
+          <table style="width: 100%; border-collapse: collapse; background: #ffffff; border: 1px solid #e7e2da; margin-bottom: 16px;">
+            <tr><td style="padding: 9px 14px; border-bottom: 1px solid #f0ece6; color: #78716c;">Cliente</td><td style="padding: 9px 14px; border-bottom: 1px solid #f0ece6;"><strong>${escapeHtml(booking.customer_name)}</strong> (${escapeHtml(booking.customer_email)})</td></tr>
+            ${booking.customer_phone ? `<tr><td style="padding: 9px 14px; border-bottom: 1px solid #f0ece6; color: #78716c;">Teléfono</td><td style="padding: 9px 14px; border-bottom: 1px solid #f0ece6;">${escapeHtml(booking.customer_phone)}</td></tr>` : ''}
+            ${booking.company_name ? `<tr><td style="padding: 9px 14px; border-bottom: 1px solid #f0ece6; color: #78716c;">Empresa</td><td style="padding: 9px 14px; border-bottom: 1px solid #f0ece6;">${escapeHtml(booking.company_name)}</td></tr>` : ''}
+            <tr><td style="padding: 9px 14px; border-bottom: 1px solid #f0ece6; color: #78716c;">Espacio</td><td style="padding: 9px 14px; border-bottom: 1px solid #f0ece6;">${escapeHtml(spaceName)} (#${String(booking.unit_number || 1).padStart(2, '0')})</td></tr>
+            <tr><td style="padding: 9px 14px; border-bottom: 1px solid #f0ece6; color: #78716c;">Fecha y horario</td><td style="padding: 9px 14px; border-bottom: 1px solid #f0ece6;">${escapeHtml(dateRange)} · ${escapeHtml(timeRange)}</td></tr>
+            <tr><td style="padding: 9px 14px; border-bottom: 1px solid #f0ece6; color: #78716c;">Pago</td><td style="padding: 9px 14px; border-bottom: 1px solid #f0ece6;">${escapeHtml(paymentLabel)}</td></tr>
+            <tr><td style="padding: 9px 14px; color: #78716c;">Total</td><td style="padding: 9px 14px; font-weight: 600;">${escapeHtml(currency)}${escapeHtml(booking.total_price)}</td></tr>
+          </table>
+          ${booking.notes ? `<p style="font-size: 13px; color: #44403c; margin: 0 0 12px;"><strong>Notas:</strong> ${escapeHtml(booking.notes)}</p>` : ''}
+          <p style="font-size: 12px; color: #78716c; margin: 0;">Podés responder directamente a este correo para escribirle al cliente (${escapeHtml(booking.customer_email)}).</p>
+        </div>
+      `;
+
+      try {
+        await transport.sendMail({
+          from: `"${senderName}" <${senderEmail}>`,
+          to: adminRecipients.join(', '),
+          replyTo: booking.customer_email,
+          subject: adminSubject,
+          text: adminText,
+          html: adminHtml
+        });
+        adminNotified = true;
+      } catch (adminErr) {
+        console.error('[mailer] Error enviando notificación al admin:', adminErr.message);
+      }
+    }
+
     return {
       sent: true,
       status: 'sent',
       from: senderEmail,
       to: booking.customer_email,
+      adminNotified,
+      adminRecipients,
       messageId: info.messageId,
       message: `Confirmación enviada desde ${senderEmail} a ${booking.customer_email}.`
     };
@@ -186,4 +248,39 @@ export async function sendBookingConfirmationEmail(booking, space, settings = {}
       message: `No se pudo enviar el correo desde ${senderEmail}: ${err.message}`
     };
   }
+}
+
+export async function sendTestNotificationEmail(targetEmail, settings = {}) {
+  const paymentCfg = settings.paymentSettings || {};
+  const brand = settings.brand || {};
+  const senderEmail = (process.env.SMTP_FROM || paymentCfg.senderEmail || DEFAULT_SENDER_EMAIL).trim();
+  const senderName = (paymentCfg.senderName || brand.name || 'Espacio Coworking').trim();
+  const recipients = String(targetEmail || paymentCfg.adminNotificationEmail || '')
+    .split(',')
+    .map((e) => e.trim())
+    .filter(Boolean);
+
+  if (recipients.length === 0) {
+    throw new Error('Ingresá al menos un correo de destino para recibir las reservas.');
+  }
+
+  const transport = createTransport();
+  if (!transport) {
+    throw new Error('SMTP no configurado en server/.env.');
+  }
+
+  const info = await transport.sendMail({
+    from: `"${senderName}" <${senderEmail}>`,
+    to: recipients.join(', '),
+    replyTo: senderEmail,
+    subject: `Prueba de notificaciones de reservas — ${senderName}`,
+    text: `Este es un correo de prueba de ${senderName}. A partir de ahora recibirás aquí una copia detallada de cada reserva realizada, aparte de la confirmación que recibe el cliente.`,
+    html: `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; padding: 20px; background: #faf8f5; border: 1px solid #e7e2da; color: #1c1917;">
+      <p style="font-size: 12px; text-transform: uppercase; color: #78716c; margin: 0 0 8px;">${escapeHtml(senderName)}</p>
+      <h2 style="margin: 0 0 10px; font-weight: 500;">Notificaciones de reservas activas</h2>
+      <p style="margin: 0; color: #57534e;">Este correo confirma que las nuevas reservas llegarán correctamente a <strong>${escapeHtml(recipients.join(', '))}</strong> (aparte del correo que se envía al cliente).</p>
+    </div>`
+  });
+
+  return { sent: true, from: senderEmail, to: recipients.join(', '), messageId: info.messageId };
 }
