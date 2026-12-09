@@ -4,12 +4,16 @@ import {
   CalendarPlus,
   Clock,
   CreditCard,
+  Eye,
   History,
   Landmark,
   LogOut,
+  Printer,
   RotateCcw,
+  Search,
   Upload,
   User,
+  X,
   XCircle
 } from 'lucide-react';
 import {
@@ -63,6 +67,9 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState({ type: '', text: '' });
   const [historyFilter, setHistoryFilter] = useState('all');
+  const [historySearch, setHistorySearch] = useState('');
+  const [detailBooking, setDetailBooking] = useState(null);
+  const [uploadingDetailReceipt, setUploadingDetailReceipt] = useState(false);
 
   // Estado para Reserva Rápida en 1 clic
   const [quickSpaceId, setQuickSpaceId] = useState(() => spaces[0]?.id || null);
@@ -463,14 +470,51 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
 
   const user = accountData?.user || {};
   const bookings = accountData?.bookings || [];
-  const stats = accountData?.stats || { totalBookings: 0, activeBookings: 0, completedBookings: 0, totalInvested: 0 };
+  const stats = accountData?.stats || {
+    totalBookings: 0,
+    activeBookings: 0,
+    completedBookings: 0,
+    paidBookings: 0,
+    pendingReviewBookings: 0,
+    totalInvested: 0
+  };
+
+  const todayIso = localTodayIso();
+  const nextUpcomingBooking =
+    bookings
+      .filter((b) => (b.status === 'confirmed' || b.status === 'pending') && (b.end_date || b.booking_date) >= todayIso)
+      .sort((a, b) => `${a.booking_date} ${a.start_time}`.localeCompare(`${b.booking_date} ${b.start_time}`))[0] || null;
 
   const filteredBookings = bookings.filter((b) => {
-    if (historyFilter === 'active') return b.status === 'pending' || b.status === 'confirmed';
-    if (historyFilter === 'completed') return b.status === 'completed';
-    if (historyFilter === 'cancelled') return b.status === 'cancelled';
+    if (historyFilter === 'active' && !(b.status === 'pending' || b.status === 'confirmed')) return false;
+    if (historyFilter === 'review' && b.payment_status !== 'pending_review') return false;
+    if (historyFilter === 'completed' && b.status !== 'completed') return false;
+    if (historyFilter === 'cancelled' && b.status !== 'cancelled') return false;
+    const q = historySearch.trim().toLowerCase();
+    if (q) {
+      const hay = `${b.reference_code || ''} ${b.space_name || ''} ${b.plan_name || ''} ${b.booking_date || ''} ${b.payment_reference || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     return true;
   });
+
+  async function handleDetailReceiptUpload(bookingId, e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingDetailReceipt(true);
+    try {
+      const up = await api.uploadReceipt(file);
+      const res = await api.attachUserBookingReceipt(bookingId, up.url);
+      setDetailBooking((prev) => (prev && prev.id === bookingId ? { ...prev, ...res.booking } : prev));
+      flash('Comprobante adjuntado correctamente. Quedó en revisión por administración.');
+      await loadAccount();
+    } catch (err) {
+      flash(err.message || 'No se pudo subir el comprobante.', 'err');
+    } finally {
+      setUploadingDetailReceipt(false);
+      e.target.value = '';
+    }
+  }
 
   const rules = dayData?.rules || {
     openTime: '08:00',
@@ -571,38 +615,95 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
           </div>
         </div>
 
+        {/* PRÓXIMA RESERVA DESTACADA */}
+        {nextUpcomingBooking && tab === 'history' && (
+          <div
+            className="panel-card"
+            style={{
+              backgroundColor: 'var(--bg)',
+              borderLeft: '3px solid var(--accent)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '14px'
+            }}
+          >
+            <div>
+              <div className="eyebrow" style={{ color: 'var(--accent)', marginBottom: '4px' }}>
+                Próxima reserva activa · {nextUpcomingBooking.reference_code}
+              </div>
+              <div className="font-serif" style={{ fontSize: '1.3rem', marginBottom: '4px' }}>
+                {nextUpcomingBooking.space_name || nextUpcomingBooking.plan_name || 'Espacio Coworking'} · Unidad #{String(nextUpcomingBooking.unit_number || 1).padStart(2, '0')}
+              </div>
+              <div className="font-mono" style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+                {nextUpcomingBooking.booking_date}
+                {nextUpcomingBooking.end_date && nextUpcomingBooking.end_date !== nextUpcomingBooking.booking_date
+                  ? ` al ${nextUpcomingBooking.end_date}`
+                  : ''}{' '}
+                · {nextUpcomingBooking.start_time} a {nextUpcomingBooking.end_time}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <span className={`badge ${nextUpcomingBooking.payment_status === 'paid' ? 'badge-ok' : 'badge-warn'}`}>
+                {nextUpcomingBooking.payment_status === 'paid' ? 'Pagada' : 'Pago en revisión'}
+              </span>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => setDetailBooking(nextUpcomingBooking)}
+              >
+                <Eye size={14} /> Ver detalle
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* TAB 1: HISTORIAL DE RESERVAS */}
         {tab === 'history' && (
           <div className="panel-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
               <div>
                 <h2 className="font-serif" style={{ margin: 0, fontSize: '1.55rem', fontWeight: 400 }}>
                   Mis reservas ({bookings.length})
                 </h2>
               </div>
 
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                <div className="filter-tabs">
-                  {[
-                    ['all', 'Todas'],
-                    ['active', 'Activas / Próximas'],
-                    ['completed', 'Completadas'],
-                    ['cancelled', 'Canceladas']
-                  ].map(([k, lbl]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      className={`filter-tab ${historyFilter === k ? 'active' : ''}`}
-                      onClick={() => setHistoryFilter(k)}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <div style={{ position: 'relative' }}>
+                  <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--ink-subtle)' }} />
+                  <input
+                    type="text"
+                    className="input"
+                    style={{ paddingLeft: '30px', minWidth: '200px', height: '34px', fontSize: '0.82rem' }}
+                    placeholder="Buscar código, espacio o fecha..."
+                    value={historySearch}
+                    onChange={(e) => setHistorySearch(e.target.value)}
+                  />
                 </div>
                 <button type="button" className="btn btn-accent btn-sm" onClick={() => setTab('quick-book')}>
                   <CalendarPlus size={14} /> Nueva reserva rápida
                 </button>
               </div>
+            </div>
+
+            <div className="filter-tabs" style={{ marginBottom: '18px' }}>
+              {[
+                ['all', `Todas (${bookings.length})`],
+                ['active', `Activas / Próximas (${stats.activeBookings})`],
+                ['review', `En revisión (${stats.pendingReviewBookings || 0})`],
+                ['completed', `Completadas (${stats.completedBookings})`],
+                ['cancelled', 'Canceladas']
+              ].map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={`filter-tab ${historyFilter === k ? 'active' : ''}`}
+                  onClick={() => setHistoryFilter(k)}
+                >
+                  {lbl}
+                </button>
+              ))}
             </div>
 
             {loading && !accountData ? (
@@ -677,6 +778,14 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
                       </div>
 
                       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => setDetailBooking(b)}
+                          title="Ver detalle y comprobante de esta reserva"
+                        >
+                          <Eye size={14} /> Detalle
+                        </button>
                         {b.space_id && (
                           <button
                             type="button"
@@ -999,88 +1108,215 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
 
         {/* TAB 3: PERFIL */}
         {tab === 'profile' && (
-          <div className="panel-card" style={{ maxWidth: '560px' }}>
-            <h2 className="font-serif" style={{ marginTop: 0, fontSize: '1.55rem', fontWeight: 400 }}>
-              Mis datos para reservas rápidas
-            </h2>
-            <p style={{ color: 'var(--ink-muted)', fontSize: '0.9rem', marginBottom: '20px' }}>
-              Estos datos se autocompletan cada vez que reservás desde el catálogo o desde el calendario en vivo.
-            </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '20px', alignItems: 'start' }}>
+            <div className="panel-card" style={{ marginBottom: 0 }}>
+              <h2 className="font-serif" style={{ marginTop: 0, fontSize: '1.55rem', fontWeight: 400 }}>
+                Mis datos y perfil
+              </h2>
+              <p style={{ color: 'var(--ink-muted)', fontSize: '0.88rem', marginBottom: '18px' }}>
+                Estos datos se autocompletan en tus reservas y reciben los correos de confirmación.
+              </p>
 
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                try {
-                  const res = await api.updateUserProfile(profileForm);
-                  if (res.token) setUserToken(res.token);
-                  setSavedUser(res.user);
-                  setProfileForm((p) => ({ ...p, currentPassword: '', newPassword: '' }));
-                  flash('Tus datos fueron actualizados.');
-                  loadAccount();
-                } catch (err) {
-                  flash(err.message, 'err');
-                }
-              }}
-            >
-              <div className="field">
-                <label>Nombre completo</label>
-                <input
-                  className="input"
-                  required
-                  value={profileForm.name}
-                  onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
-                />
-              </div>
-              <div className="field-grid">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  try {
+                    const res = await api.updateUserProfile(profileForm);
+                    if (res.token) setUserToken(res.token);
+                    setSavedUser(res.user);
+                    setProfileForm((p) => ({ ...p, currentPassword: '', newPassword: '' }));
+                    flash('Tus datos fueron actualizados.');
+                    loadAccount();
+                  } catch (err) {
+                    flash(err.message, 'err');
+                  }
+                }}
+              >
                 <div className="field">
-                  <label>Teléfono / WhatsApp</label>
-                  <input
-                    className="input"
-                    value={profileForm.phone}
-                    onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
-                  />
+                  <label>Email de la cuenta</label>
+                  <input className="input" value={user.email || ''} disabled style={{ opacity: 0.75 }} />
                 </div>
                 <div className="field">
-                  <label>Empresa o estudio</label>
+                  <label>Nombre completo</label>
                   <input
                     className="input"
-                    value={profileForm.company_name}
-                    onChange={(e) => setProfileForm({ ...profileForm, company_name: e.target.value })}
+                    required
+                    value={profileForm.name}
+                    onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
                   />
                 </div>
-              </div>
-
-              <div style={{ borderTop: '1px solid var(--border)', marginTop: '12px', paddingTop: '16px' }}>
-                <div className="eyebrow" style={{ marginBottom: '10px' }}>Cambiar contraseña (opcional)</div>
                 <div className="field-grid">
                   <div className="field">
-                    <label>Contraseña actual</label>
+                    <label>Teléfono / WhatsApp</label>
                     <input
-                      type="password"
                       className="input"
-                      value={profileForm.currentPassword}
-                      onChange={(e) => setProfileForm({ ...profileForm, currentPassword: e.target.value })}
+                      value={profileForm.phone}
+                      onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
                     />
                   </div>
                   <div className="field">
-                    <label>Nueva contraseña</label>
+                    <label>Empresa o estudio</label>
                     <input
-                      type="password"
                       className="input"
-                      value={profileForm.newPassword}
-                      onChange={(e) => setProfileForm({ ...profileForm, newPassword: e.target.value })}
+                      value={profileForm.company_name}
+                      onChange={(e) => setProfileForm({ ...profileForm, company_name: e.target.value })}
                     />
                   </div>
                 </div>
-              </div>
 
-              <button type="submit" className="btn btn-primary btn-sm">
-                Guardar mis datos
-              </button>
-            </form>
+                <div style={{ borderTop: '1px solid var(--border)', marginTop: '12px', paddingTop: '16px' }}>
+                  <div className="eyebrow" style={{ marginBottom: '10px' }}>Cambiar contraseña (opcional)</div>
+                  <div className="field-grid">
+                    <div className="field">
+                      <label>Contraseña actual</label>
+                      <input
+                        type="password"
+                        className="input"
+                        value={profileForm.currentPassword}
+                        onChange={(e) => setProfileForm({ ...profileForm, currentPassword: e.target.value })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Nueva contraseña</label>
+                      <input
+                        type="password"
+                        className="input"
+                        value={profileForm.newPassword}
+                        onChange={(e) => setProfileForm({ ...profileForm, newPassword: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <button type="submit" className="btn btn-primary btn-sm">
+                  Guardar mis datos
+                </button>
+              </form>
+            </div>
+
+            <div className="panel-card" style={{ marginBottom: 0, backgroundColor: 'var(--bg)' }}>
+              <div className="eyebrow" style={{ marginBottom: '6px' }}>Resumen de tu cuenta</div>
+              <h3 className="font-serif" style={{ margin: '0 0 14px', fontSize: '1.35rem', fontWeight: 400 }}>
+                {user.name || 'Cliente'}
+              </h3>
+              <div style={{ display: 'grid', gap: '10px', fontSize: '0.86rem', color: 'var(--ink-muted)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '8px' }}>
+                  <span>Email</span>
+                  <strong style={{ color: 'var(--ink)' }}>{user.email}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '8px' }}>
+                  <span>Miembro desde</span>
+                  <strong className="font-mono" style={{ color: 'var(--ink)' }}>{(user.created_at || '').slice(0, 10) || '—'}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '8px' }}>
+                  <span>Reservas pagadas</span>
+                  <strong className="font-mono" style={{ color: 'var(--ink)' }}>{stats.paidBookings || 0}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '8px' }}>
+                  <span>Transferencias en revisión</span>
+                  <strong className="font-mono" style={{ color: 'var(--ink)' }}>{stats.pendingReviewBookings || 0}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Total reservado</span>
+                  <strong className="font-mono" style={{ color: 'var(--ink)' }}>{currency}{stats.totalInvested}</strong>
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </main>
+
+      {/* MODAL DETALLE DE RESERVA Y COMPROBANTE */}
+      {detailBooking && (
+        <div className="modal-backdrop" onClick={() => setDetailBooking(null)}>
+          <div className="modal-panel" style={{ maxWidth: '580px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <div className="eyebrow">Detalle de reserva</div>
+                <h2 className="font-serif" style={{ margin: 0, fontSize: '1.45rem', fontWeight: 400 }}>
+                  {detailBooking.reference_code}
+                </h2>
+              </div>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setDetailBooking(null)} aria-label="Cerrar">
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="modal-body">
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '14px' }}>
+                <span className={`badge ${(STATUS_LABELS[detailBooking.status] || { badge: 'badge-neutral' }).badge}`}>
+                  {(STATUS_LABELS[detailBooking.status] || { label: detailBooking.status }).label}
+                </span>
+                <span className={`badge ${detailBooking.payment_status === 'paid' ? 'badge-ok' : detailBooking.payment_status === 'pending_review' ? 'badge-warn' : 'badge-neutral'}`}>
+                  {detailBooking.payment_status === 'paid'
+                    ? `Pagado (${detailBooking.payment_method === 'transfer' ? 'Transferencia' : 'Online'})`
+                    : detailBooking.payment_status === 'pending_review'
+                    ? 'Comprobante en revisión'
+                    : 'Pago pendiente'}
+                </span>
+                {detailBooking.payment_reference && (
+                  <span className="badge badge-neutral font-mono">{detailBooking.payment_reference}</span>
+                )}
+              </div>
+
+              <div style={{ display: 'grid', gap: '10px', fontSize: '0.88rem', padding: '14px', backgroundColor: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '4px', marginBottom: '14px' }}>
+                <div><strong>Espacio:</strong> {detailBooking.space_name || detailBooking.plan_name || 'Espacio Coworking'} · Unidad #{String(detailBooking.unit_number || 1).padStart(2, '0')}</div>
+                <div>
+                  <strong>Fecha:</strong>{' '}
+                  <span className="font-mono">
+                    {detailBooking.booking_date}
+                    {detailBooking.end_date && detailBooking.end_date !== detailBooking.booking_date ? ` al ${detailBooking.end_date}` : ''}
+                  </span>
+                </div>
+                <div><strong>Horario:</strong> <span className="font-mono">{detailBooking.start_time} a {detailBooking.end_time}</span></div>
+                <div><strong>Personas:</strong> {detailBooking.guests}</div>
+                <div><strong>Total:</strong> <span className="font-mono">{currency}{detailBooking.total_price}</span></div>
+                {detailBooking.notes && <div><strong>Notas:</strong> {detailBooking.notes}</div>}
+              </div>
+
+              {detailBooking.payment_receipt_url && (
+                <div style={{ marginBottom: '14px' }}>
+                  <div className="eyebrow" style={{ marginBottom: '6px' }}>Comprobante de transferencia</div>
+                  <a href={detailBooking.payment_receipt_url} target="_blank" rel="noreferrer">
+                    <img
+                      src={detailBooking.payment_receipt_url}
+                      alt="Comprobante de transferencia"
+                      style={{ width: '100%', maxHeight: '220px', objectFit: 'contain', border: '1px solid var(--border)', borderRadius: '4px', backgroundColor: 'var(--bg)' }}
+                    />
+                  </a>
+                </div>
+              )}
+
+              {detailBooking.payment_status !== 'paid' && detailBooking.status !== 'cancelled' && (
+                <div style={{ marginBottom: '14px', padding: '12px', backgroundColor: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '4px' }}>
+                  <div className="eyebrow" style={{ marginBottom: '6px' }}>
+                    {detailBooking.payment_receipt_url ? 'Actualizar foto del comprobante' : 'Subir foto de transferencia'}
+                  </div>
+                  <label className="btn btn-outline btn-sm" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                    <Upload size={14} />
+                    {uploadingDetailReceipt ? 'Subiendo...' : 'Elegir imagen del comprobante'}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/avif"
+                      hidden
+                      onChange={(e) => handleDetailReceiptUpload(detailBooking.id, e)}
+                    />
+                  </label>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => window.print()}>
+                  <Printer size={14} /> Imprimir / PDF
+                </button>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => setDetailBooking(null)}>
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

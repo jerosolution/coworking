@@ -113,6 +113,8 @@ router.get('/me', (req, res) => {
     totalBookings: bookings.length,
     activeBookings: bookings.filter((b) => b.status === 'pending' || b.status === 'confirmed').length,
     completedBookings: bookings.filter((b) => b.status === 'completed').length,
+    paidBookings: bookings.filter((b) => b.payment_status === 'paid' && b.status !== 'cancelled').length,
+    pendingReviewBookings: bookings.filter((b) => b.payment_status === 'pending_review' && b.status !== 'cancelled').length,
     totalInvested: bookings
       .filter((b) => b.status !== 'cancelled')
       .reduce((acc, b) => acc + Number(b.total_price || 0), 0)
@@ -176,6 +178,45 @@ router.post('/bookings/:id/cancel', (req, res) => {
 
   broadcastEvent('calendar_updated', {
     action: 'user_booking_cancelled',
+    spaceId: updated.space_id,
+    date: updated.booking_date
+  });
+
+  res.json({ booking: updated });
+});
+
+router.post('/bookings/:id/receipt', (req, res) => {
+  const bookingId = Number(req.params.id);
+  const { payment_receipt_url = '' } = req.body || {};
+  const cleanUrl = typeof payment_receipt_url === 'string' ? payment_receipt_url.trim() : '';
+  if (!cleanUrl || !cleanUrl.startsWith('/uploads/')) {
+    return res.status(400).json({ error: 'Debés subir una foto válida del comprobante.' });
+  }
+
+  const row = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  if (!row) return res.status(404).json({ error: 'Usuario no encontrado.' });
+
+  const booking = db
+    .prepare('SELECT * FROM bookings WHERE id = ? AND (user_id = ? OR LOWER(customer_email) = LOWER(?))')
+    .get(bookingId, row.id, row.email);
+
+  if (!booking) {
+    return res.status(404).json({ error: 'Reserva no encontrada en tu historial.' });
+  }
+
+  if (booking.status === 'cancelled' || booking.payment_status === 'paid') {
+    return res.status(400).json({ error: 'Esta reserva ya no requiere comprobante.' });
+  }
+
+  db.prepare(
+    `UPDATE bookings
+     SET payment_method = 'transfer', payment_status = 'pending_review', payment_receipt_url = ?
+     WHERE id = ?`
+  ).run(cleanUrl, bookingId);
+
+  const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
+  broadcastEvent('calendar_updated', {
+    action: 'user_receipt_uploaded',
     spaceId: updated.space_id,
     date: updated.booking_date
   });

@@ -28,7 +28,7 @@ export default function Navbar({ brand, sections, onOpenUser, onOpenAdmin, canIn
               <Download size={14} /> Instalar
             </button>
           )}
-          <button type="button" onClick={onOpenUser} className="btn btn-outline btn-sm">
+          <button type="button" onClick={onOpenUser} className="btn btn-outline btn-sm btn-account">
             <User size={14} /> {userLabel}
           </button>
           <button type="button" onClick={onOpenAdmin} className="btn btn-primary btn-sm">

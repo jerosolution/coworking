@@ -155,6 +155,11 @@ export const api = {
   getUserMe: () => request('/api/user/me'),
   updateUserProfile: (payload) => request('/api/user/profile', { method: 'PUT', body: JSON.stringify(payload) }),
   cancelUserBooking: (id) => request(`/api/user/bookings/${id}/cancel`, { method: 'POST' }),
+  attachUserBookingReceipt: (id, payment_receipt_url) =>
+    request(`/api/user/bookings/${id}/receipt`, {
+      method: 'POST',
+      body: JSON.stringify({ payment_receipt_url })
+    }),
 
   /* Panel Administrador */
   login: (email, password) => request('/api/admin/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
