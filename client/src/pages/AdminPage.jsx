@@ -139,6 +139,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
   const [planForm, setPlanForm] = useState(EMPTY_PLAN);
 
   const [brandDraft, setBrandDraft] = useState({});
+  const [paymentDraft, setPaymentDraft] = useState({});
   const [heroDraft, setHeroDraft] = useState({});
   const [aboutDraft, setAboutDraft] = useState({});
   const [sectionsDraft, setSectionsDraft] = useState({});
@@ -171,6 +172,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
       const data = await api.getDashboard();
       setDashboard(data);
       setBrandDraft(data.settings.brand || {});
+      setPaymentDraft(data.settings.paymentSettings || {});
       setHeroDraft(data.settings.hero || {});
       setAboutDraft(data.settings.about || {});
       setSectionsDraft(data.settings.sections || {});
@@ -445,6 +447,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                           <th>Espacio y Unidad</th>
                           <th>Fecha, horario y duración</th>
                           <th>Total</th>
+                          <th>Pago</th>
                           <th>Estado</th>
                           <th>Acciones</th>
                         </tr>
@@ -475,6 +478,42 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                               </div>
                             </td>
                             <td className="font-mono">{currency}{b.total_price}</td>
+                            <td>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
+                                <span className={`badge ${b.payment_status === 'paid' ? 'badge-ok' : b.payment_status === 'pending_review' ? 'badge-warn' : 'badge-neutral'}`}>
+                                  {b.payment_status === 'paid'
+                                    ? `Pagado (${b.payment_method === 'transfer' ? 'Transf.' : 'Online'})`
+                                    : b.payment_status === 'pending_review'
+                                    ? 'Transferencia en revisión'
+                                    : 'Pendiente'}
+                                </span>
+                                {b.payment_receipt_url && (
+                                  <a
+                                    href={b.payment_receipt_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    style={{ fontSize: '0.75rem', color: 'var(--accent)', textDecoration: 'underline' }}
+                                  >
+                                    Ver comprobante
+                                  </a>
+                                )}
+                                {b.payment_status !== 'paid' && b.status !== 'cancelled' && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-sm"
+                                    style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                                    onClick={() =>
+                                      runAction(
+                                        () => api.updateBooking(b.id, { payment_status: 'paid', status: 'confirmed' }),
+                                        'Pago aprobado, reserva confirmada y correo registrado.'
+                                      )
+                                    }
+                                  >
+                                    Aprobar pago
+                                  </button>
+                                )}
+                              </div>
+                            </td>
                             <td>
                               <select
                                 className="select"
@@ -1417,6 +1456,83 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                       <div className="field"><label>Horario fin de semana</label><input className="input" value={brandDraft.hoursWeekend || ''} onChange={(e) => setBrandDraft({ ...brandDraft, hoursWeekend: e.target.value })} /></div>
                     </div>
                     <button type="submit" className="btn btn-primary btn-sm">Guardar identidad</button>
+                  </form>
+                </div>
+
+                <div className="panel-card">
+                  <h2 className="font-serif" style={{ marginTop: 0, fontSize: '1.5rem', fontWeight: 400 }}>
+                    Pagos, transferencia bancaria y correo de confirmación
+                  </h2>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      runAction(
+                        () => api.updateSettings('paymentSettings', paymentDraft),
+                        'Datos de pago y correo guardados.'
+                      );
+                    }}
+                  >
+                    <div className="field-grid">
+                      <div className="field">
+                        <label>Correo remitente de confirmaciones</label>
+                        <input
+                          type="email"
+                          className="input"
+                          value={paymentDraft.senderEmail || 'info@agenxu.com'}
+                          onChange={(e) => setPaymentDraft({ ...paymentDraft, senderEmail: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Nombre remitente</label>
+                        <input
+                          className="input"
+                          value={paymentDraft.senderName || ''}
+                          onChange={(e) => setPaymentDraft({ ...paymentDraft, senderName: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Banco</label>
+                        <input
+                          className="input"
+                          value={paymentDraft.bankName || ''}
+                          onChange={(e) => setPaymentDraft({ ...paymentDraft, bankName: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Titular de la cuenta</label>
+                        <input
+                          className="input"
+                          value={paymentDraft.accountHolder || ''}
+                          onChange={(e) => setPaymentDraft({ ...paymentDraft, accountHolder: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Número de cuenta / Alias</label>
+                        <input
+                          className="input font-mono"
+                          value={paymentDraft.accountNumber || ''}
+                          onChange={(e) => setPaymentDraft({ ...paymentDraft, accountNumber: e.target.value })}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Moneda de la cuenta</label>
+                        <input
+                          className="input"
+                          value={paymentDraft.accountCurrency || ''}
+                          onChange={(e) => setPaymentDraft({ ...paymentDraft, accountCurrency: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                    <div className="field">
+                      <label>Instrucciones de transferencia</label>
+                      <textarea
+                        rows={2}
+                        className="textarea"
+                        value={paymentDraft.transferInstructions || ''}
+                        onChange={(e) => setPaymentDraft({ ...paymentDraft, transferInstructions: e.target.value })}
+                      />
+                    </div>
+                    <button type="submit" className="btn btn-primary btn-sm">Guardar pagos y correo</button>
                   </form>
                 </div>
 

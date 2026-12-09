@@ -6,6 +6,7 @@ import multer from 'multer';
 import { db, getAllSettings } from '../db.js';
 import { hashPassword, requireAdmin, signToken, verifyPassword } from '../auth.js';
 import { broadcastEvent } from '../realtime.js';
+import { sendBookingConfirmationEmail } from '../mailer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadsDir = path.resolve(__dirname, '../../uploads');
@@ -578,12 +579,12 @@ router.post('/bookings', (req, res) => {
   res.status(201).json(created);
 });
 
-router.patch('/bookings/:id', (req, res) => {
+router.patch('/bookings/:id', async (req, res) => {
   const id = Number(req.params.id);
   const ex = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
   if (!ex) return res.status(404).json({ error: 'Reserva no encontrada.' });
 
-  const { status, admin_notes, booking_date, start_time, end_time, total_price } = req.body || {};
+  const { status, admin_notes, booking_date, start_time, end_time, total_price, payment_status, payment_method } = req.body || {};
   const nextDate = booking_date ?? ex.booking_date;
   const nextStart = start_time ?? ex.start_time;
   const nextEnd = end_time ?? ex.end_time;
@@ -596,10 +597,22 @@ router.patch('/bookings/:id', (req, res) => {
       ? booking_date
       : ex.end_date;
 
+  const nextPaymentStatus = payment_status ?? ex.payment_status ?? 'pending';
+  const nextPaymentMethod = payment_method ?? ex.payment_method ?? 'online';
+  const nextStatus =
+    status !== undefined
+      ? status
+      : nextPaymentStatus === 'paid' && ex.status === 'pending'
+      ? 'confirmed'
+      : ex.status;
+
   db.prepare(
-    `UPDATE bookings SET status = ?, admin_notes = ?, booking_date = ?, end_date = ?, start_time = ?, end_time = ?, duration_minutes = ?, total_price = ? WHERE id = ?`
+    `UPDATE bookings
+     SET status = ?, admin_notes = ?, booking_date = ?, end_date = ?, start_time = ?, end_time = ?,
+         duration_minutes = ?, total_price = ?, payment_status = ?, payment_method = ?
+     WHERE id = ?`
   ).run(
-    status ?? ex.status,
+    nextStatus,
     admin_notes ?? ex.admin_notes,
     nextDate,
     nextEndDate,
@@ -607,10 +620,25 @@ router.patch('/bookings/:id', (req, res) => {
     nextEnd,
     nextDuration,
     total_price !== undefined ? Number(total_price) : ex.total_price,
+    nextPaymentStatus,
+    nextPaymentMethod,
     id
   );
 
   const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+
+  if (nextPaymentStatus === 'paid' && ex.payment_status !== 'paid') {
+    try {
+      const spaceForEmail = updated.space_id ? db.prepare('SELECT * FROM spaces WHERE id = ?').get(updated.space_id) : null;
+      const settings = getAllSettings();
+      const emailRes = await sendBookingConfirmationEmail(updated, spaceForEmail, settings, 'payment_approved');
+      db.prepare('UPDATE bookings SET confirmation_email_status = ? WHERE id = ?').run(emailRes.status, updated.id);
+      updated.confirmation_email_status = emailRes.status;
+    } catch {
+      // ignore email error
+    }
+  }
+
   broadcastEvent('calendar_updated', { action: 'booking_updated', spaceId: updated.space_id, date: updated.booking_date });
   res.json(updated);
 });

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { CreditCard, Landmark, Upload, X } from 'lucide-react';
 import { api, formatDurationLabel, getSavedUser, localTodayIso, subscribeRealtime } from '../api/client';
 
 function toMinutes(hhmm) {
@@ -20,6 +20,7 @@ export default function SpaceDetailModal({
   spaces = [],
   initialSelection,
   currencySymbol,
+  paymentSettings = {},
   onClose,
   onBooked,
   onOpenUser
@@ -77,6 +78,10 @@ export default function SpaceDetailModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [createdBooking, setCreatedBooking] = useState(null);
+  const [emailInfo, setEmailInfo] = useState(null);
+  const [paymentMethod, setPaymentMethod] = useState('online');
+  const [receiptUrl, setReceiptUrl] = useState('');
+  const [uploadingReceipt, setUploadingReceipt] = useState(false);
 
   const availReqRef = useRef(0);
   const calReqRef = useRef(0);
@@ -200,18 +205,43 @@ export default function SpaceDetailModal({
 
   const canSubmit =
     !submitting &&
+    !uploadingReceipt &&
     hasAvailableUnit &&
-    (bookingType !== 'hourly' || Boolean(activeSlot && Number(durationMinutes) <= activeSlot.maxDurationMinutes));
+    (bookingType !== 'hourly' || Boolean(activeSlot && Number(durationMinutes) <= activeSlot.maxDurationMinutes)) &&
+    (paymentMethod !== 'transfer' || Boolean(receiptUrl));
+
+  async function handleReceiptFileChange(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError('');
+    setUploadingReceipt(true);
+    try {
+      const res = await api.uploadReceipt(file);
+      setReceiptUrl(res.url);
+    } catch (err) {
+      setError(err.message || 'No se pudo subir la foto del comprobante.');
+    } finally {
+      setUploadingReceipt(false);
+      e.target.value = '';
+    }
+  }
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
+    if (paymentMethod === 'transfer' && !receiptUrl) {
+      setError('Subí la foto del comprobante de transferencia para continuar.');
+      return;
+    }
     if (!canSubmit) {
       setError('No hay disponibilidad para la fecha u horario seleccionado.');
       return;
     }
     setSubmitting(true);
     try {
+      if (paymentMethod === 'online') {
+        await new Promise((r) => setTimeout(r, 650));
+      }
       const payload = {
         space_id: space?.id || null,
         plan_id: plan?.id || null,
@@ -223,10 +253,13 @@ export default function SpaceDetailModal({
         start_time: bookingType === 'hourly' ? selectedStart : rules.openTime,
         end_time: bookingType === 'hourly' ? computeEndTime(selectedStart, durationMinutes) : rules.closeTime,
         duration_minutes: bookingType === 'hourly' ? Number(durationMinutes) : 60,
-        duration_units: bookingType === 'hourly' ? 1 : Number(durationUnits) || 1
+        duration_units: bookingType === 'hourly' ? 1 : Number(durationUnits) || 1,
+        payment_method: paymentMethod,
+        payment_receipt_url: paymentMethod === 'transfer' ? receiptUrl : ''
       };
       const res = await api.createBooking(payload);
       setCreatedBooking(res.booking);
+      setEmailInfo(res.email || null);
       if (onBooked) onBooked();
     } catch (err) {
       setError(err.message);
@@ -260,14 +293,37 @@ export default function SpaceDetailModal({
         <div className="modal-body">
           {createdBooking ? (
             <div className="panel-card" style={{ backgroundColor: 'var(--bg)', marginBottom: 0 }}>
-              <div className="badge badge-ok" style={{ marginBottom: '12px' }}>Reserva confirmada</div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
+                <span className="badge badge-ok">
+                  {createdBooking.payment_status === 'paid' ? 'Pago aprobado · Reserva confirmada' : 'Reserva registrada · Comprobante en revisión'}
+                </span>
+                {createdBooking.payment_reference && (
+                  <span className="badge badge-neutral font-mono">{createdBooking.payment_reference}</span>
+                )}
+              </div>
               <h3 className="font-serif" style={{ fontSize: '1.45rem', margin: '0 0 8px' }}>
                 Código: <span className="font-mono">{createdBooking.reference_code}</span>
               </h3>
-              <p style={{ color: 'var(--ink-muted)', margin: '0 0 16px' }}>
+              <p style={{ color: 'var(--ink-muted)', margin: '0 0 12px' }}>
                 <strong>{space?.name}</strong> ({space?.unit_prefix || 'Unidad'} #{String(createdBooking.unit_number || 1).padStart(2, '0')}) · <strong>{createdBooking.booking_date}</strong>
                 {createdBooking.end_date && createdBooking.end_date !== createdBooking.booking_date ? ` al ${createdBooking.end_date}` : ''} ({createdBooking.start_time} a {createdBooking.end_time}).
               </p>
+              <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)', padding: '10px 12px', backgroundColor: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '4px', marginBottom: '14px' }}>
+                <div>
+                  <strong>Correo de confirmación ({emailInfo?.from || paymentSettings.senderEmail || 'info@agenxu.com'}):</strong>{' '}
+                  {emailInfo?.sent
+                    ? `Enviado a ${createdBooking.customer_email}.`
+                    : `Registrado para ${createdBooking.customer_email} desde ${emailInfo?.from || 'info@agenxu.com'}.`}
+                </div>
+                {createdBooking.payment_receipt_url && (
+                  <div style={{ marginTop: '6px' }}>
+                    Comprobante adjunto:{' '}
+                    <a href={createdBooking.payment_receipt_url} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>
+                      Ver foto del comprobante
+                    </a>
+                  </div>
+                )}
+              </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', borderTop: '1px solid var(--border)', paddingTop: '14px' }}>
                 <span className="font-mono">Total: {currencySymbol}{createdBooking.total_price}</span>
                 <div style={{ display: 'flex', gap: '8px' }}>
@@ -603,6 +659,79 @@ export default function SpaceDetailModal({
                   />
                 </div>
 
+                <div className="field">
+                  <label>Método de pago</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', marginTop: '4px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('online')}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px',
+                        padding: '10px',
+                        borderRadius: '4px',
+                        cursor: 'pointer',
+                        fontSize: '0.84rem',
+                        fontWeight: 500,
+                        border: paymentMethod === 'online' ? '2px solid var(--accent)' : '1px solid var(--border-strong)',
+                        backgroundColor: paymentMethod === 'online' ? 'var(--accent-soft)' : 'var(--bg)',
+                        color: 'var(--ink)'
+                      }}
+                    >
+                      <CreditCard size={15} /> Pagar online
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('transfer')}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px',
+                        padding: '10px',
+                        borderRadius: '4px',
+                        cursor: 'pointer',
+                        fontSize: '0.84rem',
+                        fontWeight: 500,
+                        border: paymentMethod === 'transfer' ? '2px solid var(--accent)' : '1px solid var(--border-strong)',
+                        backgroundColor: paymentMethod === 'transfer' ? 'var(--accent-soft)' : 'var(--bg)',
+                        color: 'var(--ink)'
+                      }}
+                    >
+                      <Landmark size={15} /> Transferencia
+                    </button>
+                  </div>
+                </div>
+
+                {paymentMethod === 'transfer' && (
+                  <div style={{ padding: '12px', backgroundColor: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '4px', marginBottom: '12px', fontSize: '0.82rem' }}>
+                    <div className="eyebrow" style={{ marginBottom: '6px' }}>Datos para transferencia</div>
+                    <div><strong>Banco:</strong> {paymentSettings.bankName || 'Banco República (BROU)'}</div>
+                    <div><strong>Titular:</strong> {paymentSettings.accountHolder || 'Espacio Coworking S.A.'}</div>
+                    <div><strong>Cuenta:</strong> <span className="font-mono">{paymentSettings.accountNumber || '001552489-00001'}</span> ({paymentSettings.accountCurrency || 'USD / UYU'})</div>
+                    <p style={{ margin: '6px 0 10px', color: 'var(--ink-muted)' }}>
+                      {paymentSettings.transferInstructions || 'Realizá la transferencia por el monto total y subí la foto del comprobante.'}
+                    </p>
+                    <label className="btn btn-outline btn-sm" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                      <Upload size={14} />
+                      {uploadingReceipt ? 'Subiendo foto...' : receiptUrl ? 'Cambiar foto del comprobante' : 'Subir foto del comprobante *'}
+                      <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" hidden onChange={handleReceiptFileChange} />
+                    </label>
+                    {receiptUrl && (
+                      <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <img
+                          src={receiptUrl}
+                          alt="Comprobante"
+                          style={{ width: '56px', height: '56px', objectFit: 'cover', borderRadius: '4px', border: '1px solid var(--border)' }}
+                        />
+                        <span style={{ color: 'var(--ok)', fontWeight: 500 }}>Comprobante cargado correctamente</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', borderTop: '1px solid var(--border)', paddingTop: '14px', marginTop: '8px' }}>
                   <div>
                     <span className="eyebrow" style={{ display: 'block' }}>Total</span>
@@ -611,7 +740,13 @@ export default function SpaceDetailModal({
                     </strong>
                   </div>
                   <button type="submit" className="btn btn-accent" disabled={!canSubmit}>
-                    {submitting ? 'Reservando...' : 'Reservar'}
+                    {submitting
+                      ? paymentMethod === 'online'
+                        ? 'Procesando pago...'
+                        : 'Enviando...'
+                      : paymentMethod === 'online'
+                      ? `Pagar ${currencySymbol}${estimatedTotal()}`
+                      : 'Enviar comprobante y reservar'}
                   </button>
                 </div>
               </form>

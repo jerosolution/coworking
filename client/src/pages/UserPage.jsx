@@ -3,9 +3,12 @@ import {
   ArrowLeft,
   CalendarPlus,
   Clock,
+  CreditCard,
   History,
+  Landmark,
   LogOut,
   RotateCcw,
+  Upload,
   User,
   XCircle
 } from 'lucide-react';
@@ -40,6 +43,7 @@ const STATUS_LABELS = {
 
 export default function UserPage({ spaces = [], settings = {}, onExitUser, onPublicRefresh }) {
   const brand = settings.brand || {};
+  const paymentSettings = settings.paymentSettings || {};
   const currency = brand.currencySymbol || '$';
 
   const [token, setTokenState] = useState(getUserToken());
@@ -74,6 +78,9 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
   const [quickUnitNumber, setQuickUnitNumber] = useState(1);
   const [quickGuests, setQuickGuests] = useState(1);
   const [quickNotes, setQuickNotes] = useState('');
+  const [quickPaymentMethod, setQuickPaymentMethod] = useState('online');
+  const [quickReceiptUrl, setQuickReceiptUrl] = useState('');
+  const [uploadingQuickReceipt, setUploadingQuickReceipt] = useState(false);
   const [dayData, setDayData] = useState(null);
   const [submittingBook, setSubmittingBook] = useState(false);
 
@@ -254,14 +261,36 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
     flash('Datos de la reserva cargados. Elegí la nueva fecha/horario y confirmá.');
   }
 
+  async function handleQuickReceiptChange(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingQuickReceipt(true);
+    try {
+      const res = await api.uploadReceipt(file);
+      setQuickReceiptUrl(res.url);
+    } catch (err) {
+      flash(err.message || 'No se pudo subir el comprobante.', 'err');
+    } finally {
+      setUploadingQuickReceipt(false);
+      e.target.value = '';
+    }
+  }
+
   async function handleQuickBookSubmit(e) {
     e.preventDefault();
     if (!accountData?.user || !quickSpace) return;
+    if (quickPaymentMethod === 'transfer' && !quickReceiptUrl) {
+      flash('Subí la foto del comprobante de transferencia para continuar.', 'err');
+      return;
+    }
     setSubmittingBook(true);
     try {
+      if (quickPaymentMethod === 'online') {
+        await new Promise((r) => setTimeout(r, 650));
+      }
       const rules = dayData?.rules || { openTime: '08:00', closeTime: '20:00' };
       const endHhmm = fromMinutes(toMinutes(quickStart) + Number(quickDuration));
-      await api.createBooking({
+      const res = await api.createBooking({
         space_id: quickSpace.id,
         unit_number: quickUnitNumber,
         customer_name: accountData.user.name,
@@ -275,10 +304,18 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
         duration_minutes: quickMode === 'hourly' ? Number(quickDuration) : 60,
         duration_units: quickMode === 'hourly' ? 1 : Number(quickUnits) || 1,
         guests: Number(quickGuests) || 1,
-        notes: quickNotes
+        notes: quickNotes,
+        payment_method: quickPaymentMethod,
+        payment_receipt_url: quickPaymentMethod === 'transfer' ? quickReceiptUrl : ''
       });
       setQuickNotes('');
-      flash('Reserva creada con éxito y añadida a tu historial.');
+      setQuickReceiptUrl('');
+      const fromEmail = res.email?.from || paymentSettings.senderEmail || 'info@agenxu.com';
+      flash(
+        quickPaymentMethod === 'online'
+          ? `Pago aprobado y reserva confirmada. Confirmación registrada desde ${fromEmail}.`
+          : `Comprobante enviado y reserva registrada. Confirmación registrada desde ${fromEmail}.`
+      );
       await loadAccount();
       if (onPublicRefresh) onPublicRefresh();
       setTab('history');
@@ -599,6 +636,24 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
                             {b.reference_code}
                           </span>
                           <span className={`badge ${st.badge}`}>{st.label}</span>
+                          {b.payment_status === 'paid' && (
+                            <span className="badge badge-ok">
+                              Pagado {b.payment_method === 'transfer' ? '(Transferencia)' : '(Online)'}
+                            </span>
+                          )}
+                          {b.payment_status === 'pending_review' && (
+                            <span className="badge badge-warn">Comprobante en revisión</span>
+                          )}
+                          {b.payment_receipt_url && (
+                            <a
+                              href={b.payment_receipt_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              style={{ fontSize: '0.76rem', color: 'var(--accent)', textDecoration: 'underline' }}
+                            >
+                              Ver comprobante
+                            </a>
+                          )}
                           <span className="font-mono" style={{ fontSize: '0.8rem' }}>
                             {b.booking_date}
                             {b.end_date && b.end_date !== b.booking_date ? ` al ${b.end_date}` : ''} · {b.start_time} a {b.end_time}
@@ -747,24 +802,97 @@ export default function UserPage({ spaces = [], settings = {}, onExitUser, onPub
                       />
                     </div>
 
+                    <div className="field">
+                      <label>Método de pago</label>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', marginTop: '4px' }}>
+                        <button
+                          type="button"
+                          onClick={() => setQuickPaymentMethod('online')}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '6px',
+                            padding: '9px',
+                            borderRadius: '4px',
+                            cursor: 'pointer',
+                            fontSize: '0.82rem',
+                            border: quickPaymentMethod === 'online' ? '2px solid var(--accent)' : '1px solid var(--border-strong)',
+                            backgroundColor: quickPaymentMethod === 'online' ? 'var(--accent-soft)' : 'var(--bg)',
+                            color: 'var(--ink)'
+                          }}
+                        >
+                          <CreditCard size={14} /> Pagar online
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQuickPaymentMethod('transfer')}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '6px',
+                            padding: '9px',
+                            borderRadius: '4px',
+                            cursor: 'pointer',
+                            fontSize: '0.82rem',
+                            border: quickPaymentMethod === 'transfer' ? '2px solid var(--accent)' : '1px solid var(--border-strong)',
+                            backgroundColor: quickPaymentMethod === 'transfer' ? 'var(--accent-soft)' : 'var(--bg)',
+                            color: 'var(--ink)'
+                          }}
+                        >
+                          <Landmark size={14} /> Transferencia
+                        </button>
+                      </div>
+                    </div>
+
+                    {quickPaymentMethod === 'transfer' && (
+                      <div style={{ padding: '12px', backgroundColor: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '4px', marginBottom: '10px', fontSize: '0.8rem' }}>
+                        <div><strong>Banco:</strong> {paymentSettings.bankName || 'Banco República (BROU)'}</div>
+                        <div><strong>Titular:</strong> {paymentSettings.accountHolder || 'Espacio Coworking S.A.'}</div>
+                        <div><strong>Cuenta:</strong> <span className="font-mono">{paymentSettings.accountNumber || '001552489-00001'}</span></div>
+                        <div style={{ marginTop: '8px' }}>
+                          <label className="btn btn-outline btn-sm" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                            <Upload size={13} />
+                            {uploadingQuickReceipt ? 'Subiendo...' : quickReceiptUrl ? 'Cambiar foto' : 'Subir foto comprobante *'}
+                            <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" hidden onChange={handleQuickReceiptChange} />
+                          </label>
+                        </div>
+                        {quickReceiptUrl && (
+                          <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <img src={quickReceiptUrl} alt="Comprobante" style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '4px', border: '1px solid var(--border)' }} />
+                            <span style={{ color: 'var(--ok)', fontWeight: 500 }}>Comprobante cargado</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <div style={{ padding: '16px', backgroundColor: 'var(--bg)', border: '1px solid var(--border)', marginTop: '12px' }}>
                       <div className="eyebrow">Resumen de tu reserva</div>
                       <div style={{ fontSize: '1.05rem', fontWeight: 500, margin: '6px 0' }}>{quickSpace.name}</div>
                       <div className="font-mono" style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>
                         {quickDate} · {quickMode === 'hourly' ? `${quickStart} a ${fromMinutes(endMin)} (${formatDurationLabel(quickDuration)})` : `${quickUnits} ${quickMode === 'daily' ? 'día(s)' : 'mes(es)'}`}
                       </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}>
                         <strong className="font-mono" style={{ fontSize: '1.3rem' }}>{currency}{quickEstimatedTotal()}</strong>
                         <button
                           type="submit"
                           className="btn btn-accent"
                           disabled={
                             submittingBook ||
+                            uploadingQuickReceipt ||
                             !hasQuickAvailableUnit ||
-                            (quickMode === 'hourly' && (!activeSlot || Number(quickDuration) > activeSlot.maxDurationMinutes))
+                            (quickMode === 'hourly' && (!activeSlot || Number(quickDuration) > activeSlot.maxDurationMinutes)) ||
+                            (quickPaymentMethod === 'transfer' && !quickReceiptUrl)
                           }
                         >
-                          {submittingBook ? 'Confirmando...' : 'Confirmar en 1 clic'}
+                          {submittingBook
+                            ? quickPaymentMethod === 'online'
+                              ? 'Procesando pago...'
+                              : 'Enviando...'
+                            : quickPaymentMethod === 'online'
+                            ? `Pagar ${currency}${quickEstimatedTotal()}`
+                            : 'Enviar comprobante y reservar'}
                         </button>
                       </div>
                     </div>

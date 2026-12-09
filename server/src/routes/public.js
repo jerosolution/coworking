@@ -1,7 +1,42 @@
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import multer from 'multer';
 import { db, getAllSettings } from '../db.js';
 import { optionalUser } from '../auth.js';
 import { broadcastEvent, eventsHandler } from '../realtime.js';
+import { sendBookingConfirmationEmail } from '../mailer.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const uploadsDir = path.resolve(__dirname, '../../uploads');
+fs.mkdirSync(uploadsDir, { recursive: true });
+
+const ALLOWED_RECEIPT_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif']);
+
+const receiptStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, uploadsDir),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
+    const base = path
+      .basename(file.originalname, ext)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .slice(0, 32);
+    cb(null, `receipt-${Date.now()}-${base || 'comprobante'}${ext}`);
+  }
+});
+
+const uploadReceipt = multer({
+  storage: receiptStorage,
+  limits: { fileSize: 8 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (!ALLOWED_RECEIPT_MIMES.has(file.mimetype)) {
+      return cb(new Error('El comprobante debe ser una foto JPG, PNG, WEBP o AVIF.'));
+    }
+    cb(null, true);
+  }
+});
 
 const router = express.Router();
 
@@ -659,8 +694,21 @@ router.get('/spaces/:id/availability', (req, res) => {
   });
 });
 
+/* ---------- Subir foto de comprobante de transferencia ---------- */
+router.post('/receipts', (req, res) => {
+  uploadReceipt.single('file')(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ error: err.message || 'No se pudo subir el comprobante.' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'Debe adjuntar una imagen del comprobante.' });
+    }
+    res.status(201).json({ url: `/uploads/${req.file.filename}` });
+  });
+});
+
 /* ---------- Crear reserva con validación atómica de puesto/unidad y horario ---------- */
-router.post('/bookings', optionalUser, (req, res) => {
+router.post('/bookings', optionalUser, async (req, res) => {
   const {
     space_id,
     plan_id,
@@ -675,11 +723,22 @@ router.post('/bookings', optionalUser, (req, res) => {
     duration_minutes,
     duration_units = 1,
     guests = 1,
-    notes = ''
+    notes = '',
+    payment_method = 'online',
+    payment_receipt_url = ''
   } = req.body || {};
 
   if (!customer_name?.trim() || !customer_email?.trim() || !booking_date) {
     return res.status(400).json({ error: 'Nombre, email y fecha son obligatorios.' });
+  }
+
+  const normalizedPaymentMethod = payment_method === 'transfer' ? 'transfer' : 'online';
+  const cleanReceiptUrl = typeof payment_receipt_url === 'string' ? payment_receipt_url.trim() : '';
+
+  if (normalizedPaymentMethod === 'transfer') {
+    if (!cleanReceiptUrl || !cleanReceiptUrl.startsWith('/uploads/')) {
+      return res.status(400).json({ error: 'Debés subir la foto del comprobante de transferencia para completar la reserva.' });
+    }
   }
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(booking_date)) {
@@ -893,13 +952,21 @@ router.post('/bookings', optionalUser, (req, res) => {
       if (matchedUser) resolvedUserId = matchedUser.id;
     }
 
+    const bookingStatus = normalizedPaymentMethod === 'online' ? 'confirmed' : 'pending';
+    const paymentStatus = normalizedPaymentMethod === 'online' ? 'paid' : 'pending_review';
+    const paymentRef =
+      normalizedPaymentMethod === 'online'
+        ? `PAY-${Math.floor(100000 + Math.random() * 900000)}`
+        : `TRF-${Date.now().toString().slice(-6)}`;
+
     const info = db
       .prepare(
         `INSERT INTO bookings (
           reference_code, user_id, space_id, plan_id, unit_number, customer_name, customer_email, customer_phone,
           company_name, booking_type, booking_date, end_date, start_time, end_time,
-          duration_minutes, duration_units, guests, total_price, status, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+          duration_minutes, duration_units, guests, total_price, status, notes,
+          payment_method, payment_status, payment_reference, payment_receipt_url, confirmation_email_status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
       )
       .run(
         refCode,
@@ -920,11 +987,26 @@ router.post('/bookings', optionalUser, (req, res) => {
         resolvedUnits,
         Math.max(1, Number(guests) || 1),
         totalPrice,
-        notes.trim()
+        bookingStatus,
+        notes.trim(),
+        normalizedPaymentMethod,
+        paymentStatus,
+        paymentRef,
+        normalizedPaymentMethod === 'transfer' ? cleanReceiptUrl : ''
       );
 
     const created = db.prepare('SELECT * FROM bookings WHERE id = ?').get(info.lastInsertRowid);
+    const spaceForEmail = resolvedSpaceId ? db.prepare('SELECT * FROM spaces WHERE id = ?').get(resolvedSpaceId) : null;
     db.exec('COMMIT');
+
+    let emailResult = { sent: false, status: 'pending', from: 'info@agenxu.com' };
+    try {
+      emailResult = await sendBookingConfirmationEmail(created, spaceForEmail, settings, 'created');
+      db.prepare('UPDATE bookings SET confirmation_email_status = ? WHERE id = ?').run(emailResult.status, created.id);
+      created.confirmation_email_status = emailResult.status;
+    } catch {
+      // no bloquear la reserva si falla el correo
+    }
 
     broadcastEvent('calendar_updated', {
       action: 'booking_created',
@@ -933,7 +1015,7 @@ router.post('/bookings', optionalUser, (req, res) => {
       date: booking_date
     });
 
-    res.status(201).json({ booking: created });
+    res.status(201).json({ booking: created, email: emailResult });
   } catch (err) {
     try {
       db.exec('ROLLBACK');

@@ -193,6 +193,11 @@ function runMigrations() {
   tryExec(`ALTER TABLE bookings ADD COLUMN duration_units INTEGER NOT NULL DEFAULT 1`);
   tryExec(`ALTER TABLE bookings ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL`);
   tryExec(`ALTER TABLE bookings ADD COLUMN unit_number INTEGER NOT NULL DEFAULT 1`);
+  tryExec(`ALTER TABLE bookings ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'online'`);
+  tryExec(`ALTER TABLE bookings ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'pending'`);
+  tryExec(`ALTER TABLE bookings ADD COLUMN payment_reference TEXT NOT NULL DEFAULT ''`);
+  tryExec(`ALTER TABLE bookings ADD COLUMN payment_receipt_url TEXT NOT NULL DEFAULT ''`);
+  tryExec(`ALTER TABLE bookings ADD COLUMN confirmation_email_status TEXT NOT NULL DEFAULT 'pending'`);
 
   // Asegurar cupos reales múltiples en escritorios dedicados y oficinas para visualización de unidades en tiempo real
   tryExec(`UPDATE spaces SET simultaneous_units = 6 WHERE slug = 'estudio-silencioso-roble' AND simultaneous_units <= 1`);
@@ -658,6 +663,16 @@ function seedInitialData() {
   }
 }
 
+export const DEFAULT_PAYMENT_SETTINGS = {
+  senderEmail: 'info@agenxu.com',
+  senderName: 'Espacio Coworking',
+  bankName: 'Banco República (BROU)',
+  accountHolder: 'Espacio Coworking S.A.',
+  accountNumber: '001552489-00001',
+  accountCurrency: 'USD / UYU',
+  transferInstructions: 'Realizá la transferencia por el monto total y subí la foto o captura del comprobante.'
+};
+
 export function getAllSettings() {
   const rows = db.prepare('SELECT key, value_json FROM site_settings').all();
   const result = {};
@@ -668,5 +683,9 @@ export function getAllSettings() {
       result[row.key] = row.value_json;
     }
   }
+  result.paymentSettings = {
+    ...DEFAULT_PAYMENT_SETTINGS,
+    ...(result.paymentSettings || {})
+  };
   return result;
 }

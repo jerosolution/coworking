@@ -91,6 +91,7 @@ export default function HomePage({ data, onOpenUser, onOpenAdmin, onRefresh, can
           spaces={spaces}
           initialSelection={initialSelection}
           currencySymbol={currencySymbol}
+          paymentSettings={settings.paymentSettings}
           onClose={() => {
             setSelectedSpace(null);
             setSelectedPlan(null);

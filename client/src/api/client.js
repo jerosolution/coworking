@@ -142,6 +142,11 @@ export const api = {
     return request(`/api/public/spaces/${spaceId}/availability?${qs.toString()}`);
   },
   createBooking: (payload) => request('/api/public/bookings', { method: 'POST', body: JSON.stringify(payload) }),
+  uploadReceipt: (file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request('/api/public/receipts', { method: 'POST', body: fd });
+  },
   createInquiry: (payload) => request('/api/public/inquiries', { method: 'POST', body: JSON.stringify(payload) }),
 
   /* Cuenta de Usuario / Cliente */
