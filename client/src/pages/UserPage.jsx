@@ -344,10 +344,10 @@ export default function UserPage({ spaces = [], settings = {}, initialAuthMode =
   if (!token) {
     return (
       <div
+        className="user-auth-screen"
         data-theme={brand.themePreset || 'caliza'}
-        style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px', backgroundColor: 'var(--bg)' }}
       >
-        <div className="form-card" style={{ width: 'min(480px, 100%)' }}>
+        <div className="form-card user-auth-card">
           <button type="button" onClick={onExitUser} className="btn btn-outline btn-sm" style={{ marginBottom: '20px' }}>
             <ArrowLeft size={14} /> Volver al sitio
           </button>
@@ -549,25 +549,36 @@ export default function UserPage({ spaces = [], settings = {}, initialAuthMode =
   }
 
   return (
-    <div className="admin-shell" data-theme={brand.themePreset || 'caliza'}>
-      <aside className="admin-sidebar">
-        <div>
-          <div style={{ paddingBottom: '18px', borderBottom: '1px solid var(--border)', marginBottom: '18px' }}>
-            <div className="eyebrow">Mi Cuenta</div>
-            <div className="font-serif" style={{ fontSize: '1.35rem', marginTop: '4px' }}>
-              {user.name || 'Cliente'}
+    <div className="admin-shell user-portal-shell" data-theme={brand.themePreset || 'caliza'}>
+      <aside className="admin-sidebar user-sidebar">
+        <div className="user-sidebar-top">
+          <div className="user-sidebar-head">
+            <div style={{ minWidth: 0 }}>
+              <div className="eyebrow">Mi Cuenta</div>
+              <div className="font-serif user-sidebar-name">
+                {user.name || 'Cliente'}
+              </div>
+              <div className="user-sidebar-email">{user.email}</div>
             </div>
-            <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)', marginTop: '2px' }}>{user.email}</div>
+            <div className="user-sidebar-mobile-actions">
+              <button type="button" className="btn btn-outline btn-sm" onClick={onExitUser} title="Volver a la web">
+                <ArrowLeft size={14} /> <span>Web</span>
+              </button>
+              <button type="button" className="btn btn-outline btn-sm" onClick={handleLogout} title="Cerrar sesión">
+                <LogOut size={14} /> <span>Salir</span>
+              </button>
+            </div>
           </div>
 
-          <nav>
+          <nav className="user-sidebar-tabs">
             <button
               type="button"
               className={`admin-nav-btn ${tab === 'history' ? 'active' : ''}`}
               onClick={() => setTab('history')}
             >
               <History size={16} />
-              <span>Mis reservas e historial</span>
+              <span className="nav-label-full">Mis reservas e historial</span>
+              <span className="nav-label-short">Reservas</span>
             </button>
             <button
               type="button"
@@ -575,7 +586,8 @@ export default function UserPage({ spaces = [], settings = {}, initialAuthMode =
               onClick={() => setTab('quick-book')}
             >
               <CalendarPlus size={16} />
-              <span>Reserva rápida (1 clic)</span>
+              <span className="nav-label-full">Reserva rápida (1 clic)</span>
+              <span className="nav-label-short">Reservar</span>
             </button>
             <button
               type="button"
@@ -583,12 +595,13 @@ export default function UserPage({ spaces = [], settings = {}, initialAuthMode =
               onClick={() => setTab('profile')}
             >
               <User size={16} />
-              <span>Mis datos y perfil</span>
+              <span className="nav-label-full">Mis datos y perfil</span>
+              <span className="nav-label-short">Perfil</span>
             </button>
           </nav>
         </div>
 
-        <div style={{ borderTop: '1px solid var(--border)', paddingTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div className="user-sidebar-desktop-actions">
           <button type="button" className="btn btn-outline btn-sm" onClick={onExitUser}>
             <ArrowLeft size={14} /> Volver a la web
           </button>
@@ -784,7 +797,7 @@ export default function UserPage({ spaces = [], settings = {}, initialAuthMode =
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      <div className="user-booking-actions">
                         <button
                           type="button"
                           className="btn btn-outline btn-sm"
