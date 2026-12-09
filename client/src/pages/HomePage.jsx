@@ -12,7 +12,7 @@ import TourContactSection from '../components/TourContactSection';
 import Footer from '../components/Footer';
 import SpaceDetailModal from '../components/SpaceDetailModal';
 
-export default function HomePage({ data, onOpenUser, onOpenAdmin, onRefresh, canInstallPwa, onInstallPwa }) {
+export default function HomePage({ data, onOpenUser, onOpenRegister, onOpenAdmin, onRefresh, canInstallPwa, onInstallPwa }) {
   const { settings, spaces, plans, amenities, testimonials, faqs } = data;
   const brand = settings.brand || {};
   const hero = settings.hero || {};
@@ -31,6 +31,7 @@ export default function HomePage({ data, onOpenUser, onOpenAdmin, onRefresh, can
         brand={brand}
         sections={sections}
         onOpenUser={onOpenUser}
+        onOpenRegister={onOpenRegister}
         onOpenAdmin={onOpenAdmin}
         canInstallPwa={canInstallPwa}
         onInstallPwa={onInstallPwa}

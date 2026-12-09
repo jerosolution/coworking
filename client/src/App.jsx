@@ -7,6 +7,7 @@ import MobileBottomNav from './components/MobileBottomNav';
 
 function resolveRouteFromHash() {
   if (window.location.hash === '#/admin') return 'admin';
+  if (window.location.hash === '#/registro') return 'register';
   if (window.location.hash === '#/cuenta') return 'user';
   return 'home';
 }
@@ -52,6 +53,7 @@ export default function App() {
 
   function navigateTo(nextRoute, anchor = '#top') {
     if (nextRoute === 'admin') window.location.hash = '#/admin';
+    else if (nextRoute === 'register') window.location.hash = '#/registro';
     else if (nextRoute === 'user') window.location.hash = '#/cuenta';
     else window.location.hash = anchor;
     setRoute(nextRoute);
@@ -91,12 +93,13 @@ export default function App() {
     );
   }
 
-  if (route === 'user') {
+  if (route === 'user' || route === 'register') {
     return (
       <>
         <UserPage
           spaces={data?.spaces || []}
           settings={data?.settings || {}}
+          initialAuthMode={route === 'register' ? 'register' : 'login'}
           onExitUser={() => navigateTo('home')}
           onPublicRefresh={loadBootstrap}
         />
@@ -132,6 +135,7 @@ export default function App() {
       <HomePage
         data={data}
         onOpenUser={() => navigateTo('user')}
+        onOpenRegister={() => navigateTo('register')}
         onOpenAdmin={() => navigateTo('admin')}
         onRefresh={loadBootstrap}
         canInstallPwa={Boolean(deferredPrompt)}

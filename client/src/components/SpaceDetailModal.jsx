@@ -1,6 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CreditCard, Landmark, Upload, X } from 'lucide-react';
-import { api, formatDurationLabel, getSavedUser, localTodayIso, subscribeRealtime } from '../api/client';
+import { CreditCard, Landmark, Upload, UserPlus, X } from 'lucide-react';
+import {
+  api,
+  formatDurationLabel,
+  getSavedUser,
+  getUserToken,
+  localTodayIso,
+  setSavedUser,
+  setUserToken,
+  subscribeRealtime
+} from '../api/client';
 
 function toMinutes(hhmm) {
   const [h, m] = String(hhmm || '00:00').split(':').map(Number);
@@ -82,6 +91,12 @@ export default function SpaceDetailModal({
   const [paymentMethod, setPaymentMethod] = useState('online');
   const [receiptUrl, setReceiptUrl] = useState('');
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
+
+  const isLoggedIn = Boolean(getUserToken());
+  const [quickPassword, setQuickPassword] = useState('');
+  const [registeringAccount, setRegisteringAccount] = useState(false);
+  const [registerError, setRegisterError] = useState('');
+  const [accountCreated, setAccountCreated] = useState(false);
 
   const availReqRef = useRef(0);
   const calReqRef = useRef(0);
@@ -324,6 +339,62 @@ export default function SpaceDetailModal({
                   </div>
                 )}
               </div>
+
+              {!isLoggedIn && !accountCreated && (
+                <div style={{ padding: '14px', backgroundColor: 'var(--surface)', border: '1px solid var(--border-strong)', borderRadius: '4px', marginBottom: '14px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px', fontWeight: 500, fontSize: '0.92rem' }}>
+                    <UserPlus size={15} /> ¿Todavía no sos cliente? Creá tu cuenta en 1 paso
+                  </div>
+                  <p style={{ margin: '0 0 10px', fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+                    Usaremos <strong>{createdBooking.customer_email}</strong> y vincularemos automáticamente esta reserva a tu historial para ver comprobantes, repetir o cancelar cuando quieras.
+                  </p>
+                  {registerError && <div className="alert alert-err" style={{ marginBottom: '10px' }}>{registerError}</div>}
+                  <form
+                    style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setRegisterError('');
+                      setRegisteringAccount(true);
+                      try {
+                        const reg = await api.userRegister({
+                          name: createdBooking.customer_name,
+                          email: createdBooking.customer_email,
+                          phone: createdBooking.customer_phone || '',
+                          company_name: createdBooking.company_name || '',
+                          password: quickPassword
+                        });
+                        setUserToken(reg.token);
+                        setSavedUser(reg.user);
+                        setAccountCreated(true);
+                      } catch (err) {
+                        setRegisterError(err.message || 'No se pudo crear la cuenta.');
+                      } finally {
+                        setRegisteringAccount(false);
+                      }
+                    }}
+                  >
+                    <input
+                      type="password"
+                      className="input"
+                      style={{ flex: '1 1 180px' }}
+                      placeholder="Elegí una contraseña (mín. 6 caracteres)"
+                      minLength={6}
+                      required
+                      value={quickPassword}
+                      onChange={(e) => setQuickPassword(e.target.value)}
+                    />
+                    <button type="submit" className="btn btn-accent btn-sm" disabled={registeringAccount}>
+                      {registeringAccount ? 'Creando...' : 'Hacerme cliente'}
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {accountCreated && (
+                <div className="alert alert-ok" style={{ marginBottom: '14px' }}>
+                  ¡Cuenta creada! Esta reserva ya figura en tu perfil de cliente.
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', borderTop: '1px solid var(--border)', paddingTop: '14px' }}>
                 <span className="font-mono">Total: {currencySymbol}{createdBooking.total_price}</span>
                 <div style={{ display: 'flex', gap: '8px' }}>
@@ -602,6 +673,23 @@ export default function SpaceDetailModal({
                       value={durationUnits}
                       onChange={(e) => setDurationUnits(Math.max(rules.minMonths, Math.min(rules.maxMonths, Number(e.target.value) || 1)))}
                     />
+                  </div>
+                )}
+
+                {!isLoggedIn && onOpenUser && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '9px 12px', backgroundColor: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '4px', marginBottom: '12px', fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
+                    <span>¿Ya sos cliente? Iniciá sesión para autocompletar. Si es tu primera vez, al reservar podrás crear tu cuenta en 1 paso.</span>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+                      onClick={() => {
+                        onClose();
+                        onOpenUser();
+                      }}
+                    >
+                      Ingresar
+                    </button>
                   </div>
                 )}
 

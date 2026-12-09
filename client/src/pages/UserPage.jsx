@@ -45,13 +45,17 @@ const STATUS_LABELS = {
   cancelled: { label: 'Cancelada', badge: 'badge-danger' }
 };
 
-export default function UserPage({ spaces = [], settings = {}, onExitUser, onPublicRefresh }) {
+export default function UserPage({ spaces = [], settings = {}, initialAuthMode = 'login', onExitUser, onPublicRefresh }) {
   const brand = settings.brand || {};
   const paymentSettings = settings.paymentSettings || {};
   const currency = brand.currencySymbol || '$';
 
   const [token, setTokenState] = useState(getUserToken());
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'
+  const [authMode, setAuthMode] = useState(initialAuthMode); // 'login' | 'register'
+
+  useEffect(() => {
+    setAuthMode(initialAuthMode);
+  }, [initialAuthMode]);
   const [authError, setAuthError] = useState('');
   const [loginForm, setLoginForm] = useState({ email: 'cliente@coworking.com', password: '' });
   const [registerForm, setRegisterForm] = useState({

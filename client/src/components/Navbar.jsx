@@ -1,10 +1,10 @@
 import React from 'react';
-import { Download, User } from 'lucide-react';
+import { Download, User, UserPlus } from 'lucide-react';
 import { getSavedUser } from '../api/client';
 
-export default function Navbar({ brand, sections, onOpenUser, onOpenAdmin, canInstallPwa, onInstallPwa }) {
+export default function Navbar({ brand, sections, onOpenUser, onOpenRegister, onOpenAdmin, canInstallPwa, onInstallPwa }) {
   const savedUser = getSavedUser();
-  const userLabel = savedUser?.name ? savedUser.name.split(' ')[0] : 'Mi Cuenta';
+  const userLabel = savedUser?.name ? savedUser.name.split(' ')[0] : 'Ingresar';
 
   return (
     <header className="navbar">
@@ -26,6 +26,11 @@ export default function Navbar({ brand, sections, onOpenUser, onOpenAdmin, canIn
           {canInstallPwa && (
             <button type="button" onClick={onInstallPwa} className="btn btn-outline btn-sm">
               <Download size={14} /> Instalar
+            </button>
+          )}
+          {!savedUser && onOpenRegister && (
+            <button type="button" onClick={onOpenRegister} className="btn btn-accent btn-sm">
+              <UserPlus size={14} /> Hacerme cliente
             </button>
           )}
           <button type="button" onClick={onOpenUser} className="btn btn-outline btn-sm btn-account">
