@@ -14,7 +14,7 @@ import {
   Trash2,
   Upload
 } from 'lucide-react';
-import { api, formatDurationLabel, getToken, localTodayIso, setToken, subscribeRealtime } from '../api/client';
+import { api, formatDurationLabel, getReceiptUrl, getToken, localTodayIso, setToken, subscribeRealtime } from '../api/client';
 
 const TABS = [
   { id: 'bookings', label: 'Reservas y ocupación', icon: CalendarDays },
@@ -489,7 +489,7 @@ export default function AdminPage({ onExitAdmin, onPublicRefresh }) {
                                 </span>
                                 {b.payment_receipt_url && (
                                   <a
-                                    href={b.payment_receipt_url}
+                                    href={getReceiptUrl(b.payment_receipt_url, 'admin')}
                                     target="_blank"
                                     rel="noreferrer"
                                     style={{ fontSize: '0.75rem', color: 'var(--accent)', textDecoration: 'underline' }}

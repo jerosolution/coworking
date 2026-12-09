@@ -2,7 +2,7 @@ import React from 'react';
 import { Download, User, UserPlus } from 'lucide-react';
 import { getSavedUser } from '../api/client';
 
-export default function Navbar({ brand, sections, onOpenUser, onOpenRegister, onOpenAdmin, canInstallPwa, onInstallPwa }) {
+export default function Navbar({ brand, sections, onOpenUser, onOpenRegister, canInstallPwa, onInstallPwa }) {
   const savedUser = getSavedUser();
   const userLabel = savedUser?.name ? savedUser.name.split(' ')[0] : 'Ingresar';
 
@@ -35,9 +35,6 @@ export default function Navbar({ brand, sections, onOpenUser, onOpenRegister, on
           )}
           <button type="button" onClick={onOpenUser} className="btn btn-outline btn-sm btn-account">
             <User size={14} /> {userLabel}
-          </button>
-          <button type="button" onClick={onOpenAdmin} className="btn btn-primary btn-sm btn-admin-top">
-            Admin
           </button>
         </div>
       </div>

@@ -3,6 +3,7 @@ dist/
 client/dist/
 server/data/
 server/uploads/
+server/private_receipts/
 server/.env
 *.db
 *.db-wal

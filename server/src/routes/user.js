@@ -2,8 +2,15 @@ import express from 'express';
 import { db } from '../db.js';
 import { hashPassword, requireUser, signToken, verifyPassword } from '../auth.js';
 import { broadcastEvent } from '../realtime.js';
+import { createRateLimiter, passwordVersion } from '../security.js';
 
 const router = express.Router();
+
+const userAuthLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 12,
+  message: 'Demasiados intentos. Esperá unos minutos antes de volver a intentar.'
+});
 
 function sanitizeUser(row) {
   if (!row) return null;
@@ -17,8 +24,8 @@ function sanitizeUser(row) {
   };
 }
 
-router.post('/register', (req, res) => {
-  const { name, email, password, phone = '', company_name = '' } = req.body || {};
+router.post('/register', userAuthLimiter, (req, res) => {
+  const { name, email, password, phone = '', company_name = '', claim_reference_code = '' } = req.body || {};
   if (!name?.trim() || !email?.trim() || !password) {
     return res.status(400).json({ error: 'Nombre, email y contraseña son obligatorios.' });
   }
@@ -32,28 +39,37 @@ router.post('/register', (req, res) => {
     return res.status(409).json({ error: 'Ya existe una cuenta registrada con ese email.' });
   }
 
+  const pwdHash = hashPassword(password);
   const info = db
     .prepare(
       `INSERT INTO users (name, email, password_hash, phone, company_name)
        VALUES (?, ?, ?, ?, ?)`
     )
-    .run(name.trim(), cleanEmail, hashPassword(password), phone.trim(), company_name.trim());
+    .run(name.trim(), cleanEmail, pwdHash, phone.trim(), company_name.trim());
 
   const userId = Number(info.lastInsertRowid);
 
-  // Vincular reservas previas que se hayan hecho con el mismo email
-  db.prepare('UPDATE bookings SET user_id = ? WHERE user_id IS NULL AND LOWER(customer_email) = ?').run(
-    userId,
-    cleanEmail
-  );
+  // Solo vincular una reserva de invitado si aporta el código de referencia exacto de su reserva recién creada
+  const cleanRef = String(claim_reference_code || '').trim();
+  if (cleanRef) {
+    db.prepare(
+      'UPDATE bookings SET user_id = ? WHERE user_id IS NULL AND reference_code = ? AND LOWER(customer_email) = ?'
+    ).run(userId, cleanRef, cleanEmail);
+  }
 
   const user = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(userId));
-  const token = signToken({ id: user.id, email: user.email, name: user.name, role: 'user' });
+  const token = signToken({
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: 'user',
+    pwdv: passwordVersion(pwdHash)
+  });
 
   res.status(201).json({ token, user });
 });
 
-router.post('/login', (req, res) => {
+router.post('/login', userAuthLimiter, (req, res) => {
   const { email, password } = req.body || {};
   if (!email || !password) {
     return res.status(400).json({ error: 'Ingresá tu email y contraseña.' });
@@ -65,14 +81,14 @@ router.post('/login', (req, res) => {
     return res.status(401).json({ error: 'Email o contraseña incorrectos.' });
   }
 
-  // Vincular cualquier reserva con el mismo email que aún no tenga user_id
-  db.prepare('UPDATE bookings SET user_id = ? WHERE user_id IS NULL AND LOWER(customer_email) = ?').run(
-    row.id,
-    cleanEmail
-  );
-
   const user = sanitizeUser(row);
-  const token = signToken({ id: user.id, email: user.email, name: user.name, role: 'user' });
+  const token = signToken({
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: 'user',
+    pwdv: passwordVersion(row.password_hash)
+  });
   res.json({ token, user });
 });
 
@@ -94,10 +110,10 @@ router.get('/me', (req, res) => {
        FROM bookings b
        LEFT JOIN spaces s ON s.id = b.space_id
        LEFT JOIN plans p ON p.id = b.plan_id
-       WHERE b.user_id = ? OR LOWER(b.customer_email) = LOWER(?)
+       WHERE b.user_id = ?
        ORDER BY b.booking_date DESC, b.start_time DESC, b.id DESC`
     )
-    .all(user.id, user.email)
+    .all(user.id)
     .map((b) => {
       let cover = '/images/hero-lounge.jpg';
       try {
@@ -152,7 +168,13 @@ router.put('/profile', (req, res) => {
   );
 
   const updated = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(row.id));
-  const token = signToken({ id: updated.id, email: updated.email, name: updated.name, role: 'user' });
+  const token = signToken({
+    id: updated.id,
+    email: updated.email,
+    name: updated.name,
+    role: 'user',
+    pwdv: passwordVersion(nextHash)
+  });
   res.json({ user: updated, token });
 });
 
@@ -162,8 +184,8 @@ router.post('/bookings/:id/cancel', (req, res) => {
   if (!row) return res.status(404).json({ error: 'Usuario no encontrado.' });
 
   const booking = db
-    .prepare('SELECT * FROM bookings WHERE id = ? AND (user_id = ? OR LOWER(customer_email) = LOWER(?))')
-    .get(bookingId, row.id, row.email);
+    .prepare('SELECT * FROM bookings WHERE id = ? AND user_id = ?')
+    .get(bookingId, row.id);
 
   if (!booking) {
     return res.status(404).json({ error: 'Reserva no encontrada en tu historial.' });
@@ -188,8 +210,11 @@ router.post('/bookings/:id/cancel', (req, res) => {
 router.post('/bookings/:id/receipt', (req, res) => {
   const bookingId = Number(req.params.id);
   const { payment_receipt_url = '' } = req.body || {};
-  const cleanUrl = typeof payment_receipt_url === 'string' ? payment_receipt_url.trim() : '';
-  if (!cleanUrl || !cleanUrl.startsWith('/uploads/')) {
+  const cleanUrl = typeof payment_receipt_url === 'string' ? payment_receipt_url.trim().split('?')[0] : '';
+  const validReceipt =
+    /^\/api\/receipts\/receipt-[0-9]+-[a-z0-9-]+\.(jpg|jpeg|png|webp|avif)$/.test(cleanUrl) ||
+    /^\/uploads\/receipt-[0-9]+-[a-z0-9-]+\.(jpg|jpeg|png|webp|avif)$/.test(cleanUrl);
+  if (!validReceipt) {
     return res.status(400).json({ error: 'Debés subir una foto válida del comprobante.' });
   }
 
@@ -197,8 +222,8 @@ router.post('/bookings/:id/receipt', (req, res) => {
   if (!row) return res.status(404).json({ error: 'Usuario no encontrado.' });
 
   const booking = db
-    .prepare('SELECT * FROM bookings WHERE id = ? AND (user_id = ? OR LOWER(customer_email) = LOWER(?))')
-    .get(bookingId, row.id, row.email);
+    .prepare('SELECT * FROM bookings WHERE id = ? AND user_id = ?')
+    .get(bookingId, row.id);
 
   if (!booking) {
     return res.status(404).json({ error: 'Reserva no encontrada en tu historial.' });

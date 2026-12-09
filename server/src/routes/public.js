@@ -4,22 +4,39 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import multer from 'multer';
 import { db, getAllSettings } from '../db.js';
-import { optionalUser } from '../auth.js';
+import { optionalUser, signReceiptPreviewToken } from '../auth.js';
 import { broadcastEvent, eventsHandler } from '../realtime.js';
 import { sendBookingConfirmationEmail } from '../mailer.js';
+import {
+  createRateLimiter,
+  sanitizeImageExtension,
+  validateImageMagicBytes
+} from '../security.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const uploadsDir = path.resolve(__dirname, '../../uploads');
-fs.mkdirSync(uploadsDir, { recursive: true });
+const privateReceiptsDir = path.resolve(__dirname, '../../private_receipts');
+fs.mkdirSync(privateReceiptsDir, { recursive: true });
+
+const receiptUploadLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: 'Demasiados comprobantes subidos desde esta IP. Esperá unos minutos.'
+});
+
+const publicActionLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  message: 'Demasiadas solicitudes en poco tiempo. Esperá unos minutos.'
+});
 
 const ALLOWED_RECEIPT_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif']);
 
 const receiptStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadsDir),
+  destination: (_req, _file, cb) => cb(null, privateReceiptsDir),
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
+    const ext = sanitizeImageExtension(file.originalname, file.mimetype);
     const base = path
-      .basename(file.originalname, ext)
+      .basename(file.originalname, path.extname(file.originalname))
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .slice(0, 32);
@@ -568,6 +585,10 @@ router.get('/events', eventsHandler);
 router.get('/bootstrap', (_req, res) => {
   const settings = getAllSettings();
   if (!settings.bookingRules) settings.bookingRules = DEFAULT_RULES;
+  if (settings.paymentSettings) {
+    const { adminNotificationEmail: _hidden, ...publicPaymentSettings } = settings.paymentSettings;
+    settings.paymentSettings = publicPaymentSettings;
+  }
   const { today } = getLocalNow();
 
   const spaces = db
@@ -694,8 +715,8 @@ router.get('/spaces/:id/availability', (req, res) => {
   });
 });
 
-/* ---------- Subir foto de comprobante de transferencia ---------- */
-router.post('/receipts', (req, res) => {
+/* ---------- Subir foto de comprobante de transferencia (almacenamiento privado) ---------- */
+router.post('/receipts', receiptUploadLimiter, (req, res) => {
   uploadReceipt.single('file')(req, res, (err) => {
     if (err) {
       return res.status(400).json({ error: err.message || 'No se pudo subir el comprobante.' });
@@ -703,12 +724,22 @@ router.post('/receipts', (req, res) => {
     if (!req.file) {
       return res.status(400).json({ error: 'Debe adjuntar una imagen del comprobante.' });
     }
-    res.status(201).json({ url: `/uploads/${req.file.filename}` });
+    if (!validateImageMagicBytes(req.file.path)) {
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch {
+        // ignore
+      }
+      return res.status(400).json({ error: 'El archivo no es una imagen válida (JPG, PNG, WEBP o AVIF).' });
+    }
+    const url = `/api/receipts/${req.file.filename}`;
+    const rt = signReceiptPreviewToken(req.file.filename);
+    res.status(201).json({ url, previewUrl: `${url}?rt=${encodeURIComponent(rt)}` });
   });
 });
 
 /* ---------- Crear reserva con validación atómica de puesto/unidad y horario ---------- */
-router.post('/bookings', optionalUser, async (req, res) => {
+router.post('/bookings', publicActionLimiter, optionalUser, async (req, res) => {
   const {
     space_id,
     plan_id,
@@ -733,10 +764,13 @@ router.post('/bookings', optionalUser, async (req, res) => {
   }
 
   const normalizedPaymentMethod = payment_method === 'transfer' ? 'transfer' : 'online';
-  const cleanReceiptUrl = typeof payment_receipt_url === 'string' ? payment_receipt_url.trim() : '';
+  const cleanReceiptUrl = typeof payment_receipt_url === 'string' ? payment_receipt_url.trim().split('?')[0] : '';
 
   if (normalizedPaymentMethod === 'transfer') {
-    if (!cleanReceiptUrl || !cleanReceiptUrl.startsWith('/uploads/')) {
+    const validReceipt =
+      /^\/api\/receipts\/receipt-[0-9]+-[a-z0-9-]+\.(jpg|jpeg|png|webp|avif)$/.test(cleanReceiptUrl) ||
+      /^\/uploads\/receipt-[0-9]+-[a-z0-9-]+\.(jpg|jpeg|png|webp|avif)$/.test(cleanReceiptUrl);
+    if (!validReceipt) {
       return res.status(400).json({ error: 'Debés subir la foto del comprobante de transferencia para completar la reserva.' });
     }
   }
@@ -1026,7 +1060,7 @@ router.post('/bookings', optionalUser, async (req, res) => {
   }
 });
 
-router.post('/inquiries', (req, res) => {
+router.post('/inquiries', publicActionLimiter, (req, res) => {
   const { name, email, phone = '', interest = 'Visita guiada', preferred_date = '', message = '' } = req.body || {};
   if (!name?.trim() || !email?.trim()) {
     return res.status(400).json({ error: 'Nombre y email son obligatorios.' });

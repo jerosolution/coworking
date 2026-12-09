@@ -19,6 +19,7 @@ import {
 import {
   api,
   formatDurationLabel,
+  getReceiptUrl,
   getUserToken,
   localTodayIso,
   setSavedUser,
@@ -91,6 +92,7 @@ export default function UserPage({ spaces = [], settings = {}, initialAuthMode =
   const [quickNotes, setQuickNotes] = useState('');
   const [quickPaymentMethod, setQuickPaymentMethod] = useState('online');
   const [quickReceiptUrl, setQuickReceiptUrl] = useState('');
+  const [quickReceiptPreviewUrl, setQuickReceiptPreviewUrl] = useState('');
   const [uploadingQuickReceipt, setUploadingQuickReceipt] = useState(false);
   const [dayData, setDayData] = useState(null);
   const [submittingBook, setSubmittingBook] = useState(false);
@@ -279,6 +281,7 @@ export default function UserPage({ spaces = [], settings = {}, initialAuthMode =
     try {
       const res = await api.uploadReceipt(file);
       setQuickReceiptUrl(res.url);
+      setQuickReceiptPreviewUrl(res.previewUrl || res.url);
     } catch (err) {
       flash(err.message || 'No se pudo subir el comprobante.', 'err');
     } finally {
@@ -321,6 +324,7 @@ export default function UserPage({ spaces = [], settings = {}, initialAuthMode =
       });
       setQuickNotes('');
       setQuickReceiptUrl('');
+      setQuickReceiptPreviewUrl('');
       const fromEmail = res.email?.from || paymentSettings.senderEmail || 'info@agenxu.com';
       flash(
         quickPaymentMethod === 'online'
@@ -750,7 +754,7 @@ export default function UserPage({ spaces = [], settings = {}, initialAuthMode =
                           )}
                           {b.payment_receipt_url && (
                             <a
-                              href={b.payment_receipt_url}
+                              href={getReceiptUrl(b.payment_receipt_url, 'user')}
                               target="_blank"
                               rel="noreferrer"
                               style={{ fontSize: '0.76rem', color: 'var(--accent)', textDecoration: 'underline' }}
@@ -972,7 +976,7 @@ export default function UserPage({ spaces = [], settings = {}, initialAuthMode =
                         </div>
                         {quickReceiptUrl && (
                           <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <img src={quickReceiptUrl} alt="Comprobante" style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '4px', border: '1px solid var(--border)' }} />
+                            <img src={quickReceiptPreviewUrl || quickReceiptUrl} alt="Comprobante" style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '4px', border: '1px solid var(--border)' }} />
                             <span style={{ color: 'var(--ok)', fontWeight: 500 }}>Comprobante cargado</span>
                           </div>
                         )}
@@ -1280,9 +1284,9 @@ export default function UserPage({ spaces = [], settings = {}, initialAuthMode =
               {detailBooking.payment_receipt_url && (
                 <div style={{ marginBottom: '14px' }}>
                   <div className="eyebrow" style={{ marginBottom: '6px' }}>Comprobante de transferencia</div>
-                  <a href={detailBooking.payment_receipt_url} target="_blank" rel="noreferrer">
+                  <a href={getReceiptUrl(detailBooking.payment_receipt_url, 'user')} target="_blank" rel="noreferrer">
                     <img
-                      src={detailBooking.payment_receipt_url}
+                      src={getReceiptUrl(detailBooking.payment_receipt_url, 'user')}
                       alt="Comprobante de transferencia"
                       style={{ width: '100%', maxHeight: '220px', objectFit: 'contain', border: '1px solid var(--border)', borderRadius: '4px', backgroundColor: 'var(--bg)' }}
                     />

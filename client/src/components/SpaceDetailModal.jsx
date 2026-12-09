@@ -90,6 +90,7 @@ export default function SpaceDetailModal({
   const [emailInfo, setEmailInfo] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('online');
   const [receiptUrl, setReceiptUrl] = useState('');
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState('');
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
 
   const isLoggedIn = Boolean(getUserToken());
@@ -233,6 +234,7 @@ export default function SpaceDetailModal({
     try {
       const res = await api.uploadReceipt(file);
       setReceiptUrl(res.url);
+      setReceiptPreviewUrl(res.previewUrl || res.url);
     } catch (err) {
       setError(err.message || 'No se pudo subir la foto del comprobante.');
     } finally {
@@ -333,7 +335,7 @@ export default function SpaceDetailModal({
                 {createdBooking.payment_receipt_url && (
                   <div style={{ marginTop: '6px' }}>
                     Comprobante adjunto:{' '}
-                    <a href={createdBooking.payment_receipt_url} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>
+                    <a href={receiptPreviewUrl || createdBooking.payment_receipt_url} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>
                       Ver foto del comprobante
                     </a>
                   </div>
@@ -361,7 +363,8 @@ export default function SpaceDetailModal({
                           email: createdBooking.customer_email,
                           phone: createdBooking.customer_phone || '',
                           company_name: createdBooking.company_name || '',
-                          password: quickPassword
+                          password: quickPassword,
+                          claim_reference_code: createdBooking.reference_code
                         });
                         setUserToken(reg.token);
                         setSavedUser(reg.user);
@@ -810,7 +813,7 @@ export default function SpaceDetailModal({
                     {receiptUrl && (
                       <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
                         <img
-                          src={receiptUrl}
+                          src={receiptPreviewUrl || receiptUrl}
                           alt="Comprobante"
                           style={{ width: '56px', height: '56px', objectFit: 'cover', borderRadius: '4px', border: '1px solid var(--border)' }}
                         />

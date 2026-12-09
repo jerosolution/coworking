@@ -42,6 +42,13 @@ export function setSavedUser(user) {
   else localStorage.removeItem(USER_PROFILE_KEY);
 }
 
+export function getReceiptUrl(url, role = 'user') {
+  if (!url) return '';
+  if (!url.startsWith('/api/receipts/') || url.includes('rt=') || url.includes('token=')) return url;
+  const tok = role === 'admin' ? getToken() : getUserToken();
+  return tok ? `${url}?token=${encodeURIComponent(tok)}` : url;
+}
+
 async function request(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (!(options.body instanceof FormData)) {

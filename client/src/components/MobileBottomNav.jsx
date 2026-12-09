@@ -1,13 +1,19 @@
 import React from 'react';
-import { Building2, CalendarDays, Download, Settings, User } from 'lucide-react';
+import { Building2, CalendarDays, Download, User } from 'lucide-react';
 import { getSavedUser } from '../api/client';
 
-export default function MobileBottomNav({ currentRoute, onNavigateHome, onNavigateCalendar, onNavigateUser, onNavigateAdmin, onInstallPwa, canInstallPwa }) {
+export default function MobileBottomNav({ currentRoute, onNavigateHome, onNavigateCalendar, onNavigateUser, onInstallPwa, canInstallPwa }) {
   const user = getSavedUser();
   const firstName = user?.name ? user.name.split(' ')[0] : 'Mi Cuenta';
 
+  if (currentRoute === 'admin') return null;
+
   return (
-    <nav className="mobile-bottom-nav" aria-label="Navegación móvil">
+    <nav
+      className="mobile-bottom-nav"
+      style={{ gridTemplateColumns: `repeat(${canInstallPwa ? 4 : 3}, 1fr)` }}
+      aria-label="Navegación móvil"
+    >
       <button
         type="button"
         className={`mobile-tab-btn ${currentRoute === 'home' ? 'active' : ''}`}
@@ -35,7 +41,7 @@ export default function MobileBottomNav({ currentRoute, onNavigateHome, onNaviga
         <span>{firstName}</span>
       </button>
 
-      {canInstallPwa ? (
+      {canInstallPwa && (
         <button
           type="button"
           className="mobile-tab-btn highlight"
@@ -43,15 +49,6 @@ export default function MobileBottomNav({ currentRoute, onNavigateHome, onNaviga
         >
           <Download size={18} />
           <span>Instalar</span>
-        </button>
-      ) : (
-        <button
-          type="button"
-          className={`mobile-tab-btn ${currentRoute === 'admin' ? 'active' : ''}`}
-          onClick={onNavigateAdmin}
-        >
-          <Settings size={18} />
-          <span>Admin</span>
         </button>
       )}
     </nav>

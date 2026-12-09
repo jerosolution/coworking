@@ -1,6 +1,6 @@
 import React from 'react';
 
-export default function Footer({ brand, footer, onOpenAdmin }) {
+export default function Footer({ brand, footer }) {
   return (
     <footer className="footer">
       <div className="container">
@@ -29,10 +29,7 @@ export default function Footer({ brand, footer, onOpenAdmin }) {
           <div>
             <div className="eyebrow" style={{ marginBottom: '8px' }}>Contacto</div>
             <p style={{ margin: 0, fontSize: '0.88rem' }}>{brand.email}</p>
-            <p style={{ margin: '4px 0 10px', fontSize: '0.88rem', color: 'var(--ink-muted)' }}>{brand.phone}</p>
-            <button type="button" onClick={onOpenAdmin} className="btn btn-outline btn-sm">
-              Administración
-            </button>
+            <p style={{ margin: '4px 0 0', fontSize: '0.88rem', color: 'var(--ink-muted)' }}>{brand.phone}</p>
           </div>
         </div>
 

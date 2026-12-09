@@ -7,6 +7,18 @@ import { db, getAllSettings } from '../db.js';
 import { hashPassword, requireAdmin, signToken, verifyPassword } from '../auth.js';
 import { broadcastEvent } from '../realtime.js';
 import { sendBookingConfirmationEmail, sendTestNotificationEmail } from '../mailer.js';
+import {
+  createRateLimiter,
+  passwordVersion,
+  sanitizeImageExtension,
+  validateImageMagicBytes
+} from '../security.js';
+
+const adminLoginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 12,
+  message: 'Demasiados intentos de ingreso. Esperá unos minutos antes de volver a intentar.'
+});
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadsDir = path.resolve(__dirname, '../../uploads');
@@ -15,13 +27,13 @@ fs.mkdirSync(uploadsDir, { recursive: true });
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, uploadsDir),
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
+    const ext = sanitizeImageExtension(file.originalname, file.mimetype);
     const base = path
-      .basename(file.originalname, ext)
+      .basename(file.originalname, path.extname(file.originalname))
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .slice(0, 40);
-    cb(null, `${Date.now()}-${base}${ext}`);
+    cb(null, `${Date.now()}-${base || 'img'}${ext}`);
   }
 });
 
@@ -77,7 +89,7 @@ function parseSpaceRow(r) {
 
 /* ---------- Autenticación ---------- */
 
-router.post('/login', (req, res) => {
+router.post('/login', adminLoginLimiter, (req, res) => {
   const { email, password } = req.body || {};
   if (!email || !password) {
     return res.status(400).json({ error: 'Ingrese email y contraseña.' });
@@ -87,7 +99,13 @@ router.post('/login', (req, res) => {
     return res.status(401).json({ error: 'Credenciales incorrectas.' });
   }
 
-  const token = signToken({ id: admin.id, email: admin.email, name: admin.name });
+  const token = signToken({
+    id: admin.id,
+    email: admin.email,
+    name: admin.name,
+    role: 'admin',
+    pwdv: passwordVersion(admin.password_hash)
+  });
   res.json({
     token,
     admin: { id: admin.id, name: admin.name, email: admin.email }
@@ -136,7 +154,13 @@ router.put('/password', (req, res) => {
     admin.id
   );
 
-  const token = signToken({ id: admin.id, email: nextEmail, name: nextName });
+  const token = signToken({
+    id: admin.id,
+    email: nextEmail,
+    name: nextName,
+    role: 'admin',
+    pwdv: passwordVersion(nextHash)
+  });
   res.json({ admin: { id: admin.id, name: nextName, email: nextEmail }, token });
 });
 
@@ -218,6 +242,14 @@ router.post('/upload', (req, res) => {
     if (!req.file) {
       return res.status(400).json({ error: 'No se recibió ninguna imagen.' });
     }
+    if (!validateImageMagicBytes(req.file.path)) {
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch {
+        // ignore
+      }
+      return res.status(400).json({ error: 'El archivo no es una imagen válida (JPG, PNG, WEBP o AVIF).' });
+    }
     res.status(201).json({ url: `/uploads/${req.file.filename}` });
   });
 });
@@ -225,7 +257,7 @@ router.post('/upload', (req, res) => {
 /* ---------- Configuración CMS y Reglas de Tiempo ---------- */
 
 router.put('/settings/:key', (req, res) => {
-  const allowed = ['brand', 'hero', 'about', 'sections', 'footer', 'bookingRules'];
+  const allowed = ['brand', 'hero', 'about', 'sections', 'footer', 'bookingRules', 'paymentSettings'];
   const { key } = req.params;
   if (!allowed.includes(key)) {
     return res.status(400).json({ error: 'Clave de configuración inválida.' });

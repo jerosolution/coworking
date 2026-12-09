@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { db } from './db.js';
+import { passwordVersion } from './security.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '../data');
@@ -73,34 +75,79 @@ export function verifyToken(token) {
   }
 }
 
+export function signReceiptPreviewToken(filename) {
+  const exp = Date.now() + 30 * 60 * 1000; // 30 min preview
+  const payload = `${filename}.${exp}`;
+  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(`rcpt:${payload}`).digest('base64url');
+  return `${exp}.${sig}`;
+}
+
+export function verifyReceiptPreviewToken(filename, token) {
+  if (!token || typeof token !== 'string') return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [expStr, sig] = parts;
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || Date.now() > exp) return false;
+  const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(`rcpt:${filename}.${exp}`).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export function extractBearerOrQueryToken(req) {
+  const authHeader = req.headers.authorization || '';
+  if (authHeader.startsWith('Bearer ')) return authHeader.slice(7).trim();
+  if (typeof req.query?.token === 'string' && req.query.token.trim()) return req.query.token.trim();
+  return '';
+}
+
+export function verifyAdminToken(token) {
+  const decoded = verifyToken(token);
+  if (!decoded || decoded.role !== 'admin' || !decoded.id) return null;
+  const row = db.prepare('SELECT id, email, name, password_hash FROM admins WHERE id = ?').get(decoded.id);
+  if (!row) return null;
+  if (decoded.pwdv && decoded.pwdv !== passwordVersion(row.password_hash)) return null;
+  return { id: row.id, email: row.email, name: row.name, role: 'admin' };
+}
+
+export function verifyUserToken(token) {
+  const decoded = verifyToken(token);
+  if (!decoded || decoded.role !== 'user' || !decoded.id) return null;
+  const row = db.prepare('SELECT id, email, name, password_hash FROM users WHERE id = ?').get(decoded.id);
+  if (!row) return null;
+  if (decoded.pwdv && decoded.pwdv !== passwordVersion(row.password_hash)) return null;
+  return { id: row.id, email: row.email, name: row.name, role: 'user' };
+}
+
 export function requireAdmin(req, res, next) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const decoded = verifyToken(token);
-  if (!decoded || decoded.role === 'user') {
+  const admin = verifyAdminToken(token);
+  if (!admin) {
     return res.status(401).json({ error: 'Sesión de administrador expirada o no autorizada.' });
   }
-  req.admin = decoded;
+  req.admin = admin;
   next();
 }
 
 export function requireUser(req, res, next) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const decoded = verifyToken(token);
-  if (!decoded || decoded.role !== 'user') {
+  const user = verifyUserToken(token);
+  if (!user) {
     return res.status(401).json({ error: 'Iniciá sesión en tu cuenta para continuar.' });
   }
-  req.user = decoded;
+  req.user = user;
   next();
 }
 
 export function optionalUser(req, _res, next) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const decoded = verifyToken(token);
-  if (decoded && decoded.role === 'user') {
-    req.user = decoded;
+  const user = verifyUserToken(token);
+  if (user) {
+    req.user = user;
   }
   next();
 }
